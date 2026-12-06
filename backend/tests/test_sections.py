@@ -572,6 +572,131 @@ def test_search_skips_okonomi_when_the_person_has_none(client, monkeypatch):
     assert out["transactions"] is None and out["places"][0]["name"] == "Legeland"
 
 
+# ---- FamilyLog, the Madplan ---------------------------------------------------------
+
+def _week(monday: date, dishes: dict[int, str]) -> dict:
+    """/api/madplan/week as FamilyLog 0.7.1 sends it: the week around `start`, Monday to Sunday."""
+    days = [{"day": (monday + timedelta(days=i)).isoformat(), "weekday": i, "by": None,
+             "note": "Mormor kommer" if i == 4 else "", "text": "Rester" if i == 2 and i not in dishes else "",
+             "dish": {"id": i, "name": dishes[i], "minutes": 30, "category": "Pasta"} if i in dishes else None}
+            for i in range(7)]
+    return {"start": monday.isoformat(), "end": (monday + timedelta(days=6)).isoformat(),
+            "today": monday.isoformat(), "days": days, "persons": 4, "frida": False}
+
+
+class _FakeMadplan:
+    """FamilyLog's Madplan, read with a person's key."""
+
+    def __init__(self, refuse=(), down=False):
+        self.refuse, self.down, self.calls = set(refuse), down, []
+        self.weeks = {"2026-12-07": _week(date(2026, 12, 7), {0: "Lasagne", 5: "Pizza", 6: "Suppe"}),
+                      "2026-12-14": _week(date(2026, 12, 14), {0: "Boller i karry", 3: "Fiskefrikadeller"})}
+
+    def __call__(self, user, path, params=None):
+        from app.sections.familylog import client as fl
+        self.calls.append((user, path, dict(params or {})))
+        assert path == "/api/madplan/week"
+        if self.down:
+            raise fl.Unavailable("FamilyLog svarer ikke (ConnectError).")
+        if user in self.refuse:
+            raise fl.Refused(path)
+        start = date.fromisoformat(params["start"])
+        return self.weeks[(start - timedelta(days=start.weekday())).isoformat()]
+
+
+def _madplan_keys(client, family=None):
+    client.put("/api/admin/setup", json={"familylogUrl": "http://familylog.test:8081"})
+    client.put(f"/api/admin/users/{_me(client)}/familylog-key", json={"key": "flk_soren_1111"})
+    if family is not None:
+        client.put(f"/api/admin/users/{family.user_id}/familylog-key", json={"key": "flk_mor_2222"})
+
+
+def test_a_day_nobody_planned_is_there_without_a_dish():
+    from app.sections.familylog.client import next_days
+    days = next_days([_week(date(2026, 12, 7), {0: "Lasagne"})], date(2026, 12, 7))
+    assert [d["day"] for d in days] == [f"2026-12-{n:02d}" for n in range(7, 14)]
+    assert days[0] == {"day": "2026-12-07", "dish": "Lasagne", "note": "", "minutes": 30, "category": "Pasta"}
+    assert days[1]["dish"] == "" and days[2]["dish"] == "Rester" and days[4]["note"] == "Mormor kommer"
+
+
+def test_the_next_seven_days_run_into_next_week(client, monkeypatch):
+    from app.sections.familylog import client as fl
+    _madplan_keys(client)
+    fake = _FakeMadplan()
+    monkeypatch.setattr(fl, "get", fake)
+    out = fl.sync_madplan(today=date(2026, 12, 12))          # a Saturday
+    assert [p["start"] for _u, _path, p in fake.calls] == ["2026-12-12", "2026-12-14"]
+    assert [(d["day"][-2:], d["dish"]) for d in out["days"]] == [
+        ("12", "Pizza"), ("13", "Suppe"), ("14", "Boller i karry"), ("15", ""), ("16", "Rester"),
+        ("17", "Fiskefrikadeller"), ("18", "")]
+    assert out["error"] == "" and out["checkedAt"]
+
+
+def test_early_in_the_week_one_week_is_enough(client, monkeypatch):
+    from app.sections.familylog import client as fl
+    _madplan_keys(client)
+    fake = _FakeMadplan()
+    monkeypatch.setattr(fl, "get", fake)
+    assert len(fl.sync_madplan(today=date(2026, 12, 7))["days"]) == 7
+    assert len(fake.calls) == 1
+
+
+def test_a_key_that_may_not_read_the_madplan_hands_over_to_the_next(client, family, monkeypatch):
+    from app.sections.familylog import client as fl
+    _madplan_keys(client, family)
+    assert fl.readers() == [_me(client), family.user_id]            # administrators first
+    fake = _FakeMadplan(refuse={_me(client)})
+    monkeypatch.setattr(fl, "get", fake)
+    out = fl.sync_madplan(today=date(2026, 12, 7))
+    assert out["days"][0]["dish"] == "Lasagne" and out["error"] == ""
+    assert [u for u, _p, _a in fake.calls] == [_me(client), family.user_id]
+
+
+def test_an_older_familylog_is_said_plainly_and_the_days_stay(client, monkeypatch):
+    from app.sections.familylog import client as fl
+    _madplan_keys(client)
+    monkeypatch.setattr(fl, "get", _FakeMadplan())
+    fl.sync_madplan(today=date(2026, 12, 7))
+    monkeypatch.setattr(fl, "get", _FakeMadplan(refuse={_me(client)}))
+    out = fl.sync_madplan(today=date(2026, 12, 7))
+    assert out["error"].startswith("FamilyLog lader ikke læsenøglen læse madplanen")
+    assert out["days"][0]["dish"] == "Lasagne"
+    monkeypatch.setattr(fl, "get", _FakeMadplan(down=True))
+    out = fl.sync_madplan(today=date(2026, 12, 7))
+    assert out["error"] == "FamilyLog svarer ikke (ConnectError)." and len(out["days"]) == 7
+
+
+def test_an_answer_that_is_not_a_week_is_said_plainly(client, monkeypatch):
+    from app.sections.familylog import client as fl
+    _madplan_keys(client)
+    monkeypatch.setattr(fl, "get", lambda *_a, **_k: ["ikke", "en", "uge"])
+    assert fl.sync_madplan(today=date(2026, 12, 7))["error"] == "FamilyLogs madplan svarede uventet."
+
+
+def test_without_a_key_there_is_no_madplan(client, monkeypatch):
+    from app.sections.familylog import client as fl
+    client.put("/api/admin/setup", json={"familylogUrl": "http://familylog.test:8081"})
+    fake = _FakeMadplan()
+    monkeypatch.setattr(fl, "get", fake)
+    out = fl.sync_madplan(today=date(2026, 12, 7))
+    assert out["days"] == [] and out["error"] == "" and out["checkedAt"] and not fake.calls
+
+
+def test_the_family_sees_the_madplan_and_the_overview_never_asks(client, family, monkeypatch):
+    from app.sections.familylog import client as fl
+    _madplan_keys(client)                                   # one key is enough for everyone
+    monkeypatch.setattr(fl, "get", _FakeMadplan())
+    fl.sync_madplan(today=date(2026, 12, 7))
+
+    def nope(*_a, **_k):
+        raise AssertionError("the overview must not call an upstream")
+
+    monkeypatch.setattr(fl, "get", nope)
+    block = family.get("/api/overview").json()["blocks"]["familylog"]
+    assert block["connected"] is False and block["madplan"]["days"][0]["dish"] == "Lasagne"
+    assert family.get("/api/s/familylog/state").json()["madplan"]["days"][5]["dish"] == "Pizza"
+
+
 # ---- SLQ DL, the monologues ---------------------------------------------------------
 
 @pytest.mark.parametrize("show,title,keep", [

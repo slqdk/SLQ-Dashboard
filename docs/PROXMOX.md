@@ -74,9 +74,21 @@ godkender appen. Hver person forbinder bagefter sin egen konto under **Kalender*
 
 ## 5. FamilyLog
 
-Kræver FamilyLog 0.5.0. Sæt adressen under **Admin → Opsætning → FamilyLog**. Lav
-en læsenøgle pr. person i FamilyLog under **Settings → Accounts → Read key**, og
-sæt den ind under **Admin → Brugere → Ret**. Nøglen vises kun én gang.
+Kræver FamilyLog 0.7.1 for madplanen (0.5.0 for resten). Sæt adressen under
+**Admin → Opsætning → FamilyLog**. Lav en læsenøgle pr. person i FamilyLog under
+**Settings → Accounts → Read key**, og sæt den ind under **Admin → Brugere → Ret**.
+Nøglen vises kun én gang. Madplanen er familiens: én nøgle fra en familiekonto er nok
+til, at alle med FamilyLog ser den.
+
+## 5a. Musik
+
+Sæt adressen til musikserveren under **Admin → Opsætning → Musik**, fx
+`http://30.11.8.110:8765`. Musikserveren har intet login, så den skal ikke ud på nettet:
+dashboardet sender kun afspil, pause, næste, lydstyrke, playlister og højttalere videre,
+og lyden til **Lyt på denne enhed** går gennem dashboardets login. Højttalere vælges i
+musikserverens egen admin under **Cast**: kun dem, der er tilladt dér, kan tændes fra
+dashboardet. Familien får Musik som standard, når de oprettes; giv det til dem, der
+allerede findes, under **Admin → Brugere**.
 
 ## 6. Printere
 

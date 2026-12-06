@@ -2,7 +2,7 @@
 verb in this module is GET, and tests/test_familylog.py holds it to that."""
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import httpx
 
@@ -13,6 +13,7 @@ TIMEOUT = 10.0
 DAGBOG = "familylog.dagbog"
 REVIEWS = "familylog.familymap"
 DAYS_PER_PAGE = 60
+MADPLAN_DAYS = 7
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS familylog_keys (
@@ -33,10 +34,12 @@ class Unavailable(RuntimeError):
 
 
 _summaries: dict[int, dict] = {}
+_madplan: dict = {"days": [], "checkedAt": None, "error": ""}
 
 
 def reset() -> None:
     _summaries.clear()
+    _madplan.update(days=[], checkedAt=None, error="")
 
 
 class Refused(Unavailable):
@@ -178,6 +181,68 @@ def sync_user(user_id: int) -> dict:
     return summary
 
 
+# ---- the Madplan: the family's, read with one key -----------------------------
+
+def next_days(weeks: list[dict], today: date, count: int = MADPLAN_DAYS) -> list[dict]:
+    """FamilyLog's weeks, Monday to Sunday → today and the days after it. A day
+    nobody planned is there too, with no dish."""
+    by_day = {d.get("day"): d for w in weeks for d in w.get("days") or [] if isinstance(d, dict)}
+    out = []
+    for i in range(count):
+        day = (today + timedelta(days=i)).isoformat()
+        d = by_day.get(day) or {}
+        dish = d.get("dish") or {}
+        out.append({"day": day, "dish": str(dish.get("name") or d.get("text") or ""),
+                    "note": str(d.get("note") or ""), "minutes": dish.get("minutes"),
+                    "category": str(dish.get("category") or "")})
+    return out
+
+
+def readers() -> list[int]:
+    """The people whose key may read the Madplan, administrators first."""
+    with db.connect() as con:
+        rows = con.execute("SELECT k.user_id FROM familylog_keys k JOIN users u ON u.id = k.user_id"
+                           " ORDER BY u.role = 'admin' DESC, u.id").fetchall()
+    return [r["user_id"] for r in rows]
+
+
+def sync_madplan(today: date | None = None) -> dict:
+    """The next 7 days. They can run into next week, so up to two weeks are read."""
+    today = today or date.today()
+    checked = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    if not settings.load().get("familylogUrl") or not readers():
+        _madplan.update(days=[], checkedAt=checked, error="")
+        return _madplan
+    problem = ""
+    for uid in readers():
+        try:
+            weeks = [get(uid, "/api/madplan/week", {"start": today.isoformat()})]
+            last = date.fromisoformat(weeks[0]["end"])
+            if last < today + timedelta(days=MADPLAN_DAYS - 1):
+                weeks.append(get(uid, "/api/madplan/week", {"start": (last + timedelta(days=1)).isoformat()}))
+            _madplan.update(days=next_days(weeks, today), checkedAt=checked, error="")
+            return _madplan
+        except Refused:
+            # An older FamilyLog, or a key of an account without the Madplan: try the next.
+            problem = "FamilyLog lader ikke læsenøglen læse madplanen. Det kræver FamilyLog 0.7.1 og en familiekonto."
+        except (Unavailable, KeyError, ValueError, TypeError, AttributeError) as exc:
+            problem = str(exc) if isinstance(exc, Unavailable) else "FamilyLogs madplan svarede uventet."
+            break
+    _madplan.update(checkedAt=checked, error=problem)          # the days already here stay
+    return _madplan
+
+
+def madplan_job() -> None:
+    try:
+        sync_madplan()
+    except Exception as exc:
+        logs.record_exception(exc, "familylog madplan")
+
+
+def madplan() -> dict:
+    return dict(_madplan)
+
+
 def job() -> None:
     if not settings.load().get("familylogUrl"):
         return
@@ -209,7 +274,7 @@ def search(user_id: int, q: str) -> dict:
 def state(user_id: int) -> dict:
     s = settings.load()
     return {"address": bool(s.get("familylogUrl")), "connected": bool(key_hint(user_id)),
-            **_summaries.get(user_id, {})}
+            **_summaries.get(user_id, {}), "madplan": madplan()}
 
 
 def overview(me: dict) -> dict:

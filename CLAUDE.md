@@ -13,13 +13,15 @@ Proxmox LXC. **Read `docs/PLAN.md` first: decisions, what is built, what is open
   the middleware in `main.py`. Registry: `sections/__init__.py`. `sections/dklive/` holds
   one module per live source, each a job that keeps its newest result in memory.
 - `frontend/src/` — React + TypeScript + Vite. `overview/` is the front page,
-  `map/` the MapLibre map behind it with one file per layer, `sections/` one component
+  `map/` the MapLibre map in its right half with one file per layer, `sections/` one component
   per section (`sections/life/` is LogMyLife's timeline, with its placement in `layout.ts`),
   `admin/` users and setup.
 - `tools/mock_upstreams.py` — stand-ins for every live source (`APP_LIVE_MOCK`), Jolpica,
-  RSS, Google and go2rtc.
+  RSS, Google, go2rtc, Yahoo, FamilyLog and the music server.
   `tools/mock_printer.py` — a stand-in Bambu printer, real TLS and MQTT.
   `tools/browser_check.mjs` — a walk through the app in a real browser.
+- `sections/music/` drives the music server; `frontend/src/core/listen.ts` is the one audio
+  player for "Lyt på denne enhed", outside React so it plays on between pages.
 
 ## Rules that must hold
 - **Google is read only.** One scope, `calendar.readonly`. Nothing writes to Google.
@@ -30,6 +32,16 @@ Proxmox LXC. **Read `docs/PLAN.md` first: decisions, what is built, what is open
   by the kind of error (`source.why`), never its text: httpx puts the address in the text,
   and an address can hold a key. The map shows the last 6 hours, in `client.recent`, and
   a layer that is off is not fetched.
+- **The music server has no login, so the dashboard is its gate.** `sections/music/client.py`
+  uses a fixed set of paths, and a test parses the file for them. Nothing from the browser
+  goes into an address but a speaker id the server itself listed, and only speakers it
+  allows are offered. The broadcast passes through the dashboard's login. A picture is passed
+  on only as a picture, never SVG.
+- **A section can be turned off for everyone** (`sectionsOff`, Admin → Opsætning): it leaves
+  the bar, the overview, Admin and the API, and its jobs skip their turns. Nothing is deleted,
+  and the grants per person are kept.
+- **The Madplan is the family's.** One FamilyLog key reads it for everyone with the section,
+  administrators' first; FamilyLog stays read only.
 - **Printers are read only.** `sections/printers/watcher.py` publishes one thing,
   `pushall`, and at most every five minutes; a test parses the file to hold it to that.
 - **Camera logins stay in memory.** Streams go to go2rtc with PATCH, never PUT, which

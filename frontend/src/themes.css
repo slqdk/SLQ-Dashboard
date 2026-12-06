@@ -285,6 +285,7 @@
 
   --radius: 0;
   --radius-small: 0;
+  --pill: 0;                /* square, like everything here: the switches and the music's buttons too */
   --bevel: inset -1px -1px #404040, inset 1px 1px #ffffff, inset -2px -2px #808080, inset 2px 2px #d4d0c8;
   --sunken: inset -1px -1px #ffffff, inset 1px 1px #808080, inset -2px -2px #d4d0c8, inset 2px 2px #404040;
   --box: 2px solid transparent;
@@ -371,6 +372,7 @@
   --radius: 0;
   --radius-small: 0;
   --window-radius: 0;
+  --pill: 0;
   --title-size: 13px;
   --title-weight: 400;
   --title-outset: 0 -14px;

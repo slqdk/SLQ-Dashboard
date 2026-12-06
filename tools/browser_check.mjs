@@ -4,6 +4,9 @@
 // first account).
 //
 //   BASE=http://127.0.0.1:8090 SHOTS=/tmp/shots node tools/browser_check.mjs
+//
+// The mock also stands in for FamilyLog and the music server; the walk sets their
+// addresses in Admin itself.
 import { createRequire } from 'node:module'
 import { mkdirSync } from 'node:fs'
 
@@ -24,13 +27,16 @@ const check = (ok, text) => {
 }
 
 const browser = await chromium.launch()
-const context = await browser.newContext({ viewport: { width: WIDTH, height: 1000 } })
+// The app's day is Copenhagen's, and so is the browser's, whatever the machine running the walk says.
+const context = await browser.newContext({ viewport: { width: WIDTH, height: 1000 }, timezoneId: 'Europe/Copenhagen' })
 const page = await context.newPage()
 const problems = []
 page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`))
 page.on('console', (m) => {
-  // The check provokes 400, 401, 403 and 503 on purpose, and a 404 from a layer that does not exist.
-  if (m.type() === 'error' && !/favicon|status of (40[013]|503)/.test(m.text()) && !m.location().url.endsWith('/map/settings')) problems.push(`console: ${m.text()} ${m.location().url}`)
+  // The check provokes 400, 401, 403 and 503 on purpose, and a 404 from a layer that does not exist
+  // and from a song without a picture.
+  const url = m.location().url
+  if (m.type() === 'error' && !/favicon|status of (40[013]|503)/.test(m.text()) && !url.endsWith('/map/settings') && !url.includes('/api/s/music/art/')) problems.push(`console: ${m.text()} ${url}`)
 })
 
 const shot = async (name) => {
@@ -60,6 +66,8 @@ await page.waitForSelector('.hero h1')
 check(true, 'administrator created, overview shown')
 await page.waitForFunction(() => document.querySelector('.mark img')?.naturalWidth > 0)
 check(true, 'the logo is in the top bar')
+const navHas = (title) => page.locator(`.nav nav a:text-is("${title}")`).count().then((n) => n === 1)
+check(!(await navHas('SLQ DL')) && !(await navHas('LogMyLife')) && await navHas('Musik'), 'SLQ DL and LogMyLife start turned off, Musik is there')
 
 // ---- Admin: feeds, a family member ------------------------------------------------
 await go('admin')
@@ -69,14 +77,24 @@ const urls = page.locator('.form-row.feed input').nth(1)
 await urls.fill(`${MOCK}/rss/DR`)
 await page.locator('.form-row.feed input').nth(3).fill(`${MOCK}/rss/TV2`)
 await page.locator('fieldset:has(legend:has-text("Nordnet")) select').selectOption('csv')
-check(await page.locator('.toggles input').count() === 18, 'a toggle for every layer on the map')
-for (const toggle of await page.locator('.toggles input').all()) await toggle.check()
+const layers = page.locator('fieldset:has(legend:has-text("DK live")) .toggles input')
+check(await layers.count() === 18, 'a toggle for every layer on the map')
+for (const toggle of await layers.all()) await toggle.check()
+const sectionBoxes = page.locator('fieldset:has(legend:text-is("Sektioner")) input[type="checkbox"]')
+check(await sectionBoxes.count() === 12, 'a switch for every section')
+const offAtFirst = await page.locator('fieldset:has(legend:text-is("Sektioner")) label:has(input:not(:checked))').allTextContents()
+check(offAtFirst.join() === 'LogMyLife,SLQ DL', `the sections off at first: ${offAtFirst.join()}`)
+for (const box of await sectionBoxes.all()) await box.check()
+await page.locator('fieldset:has(legend:text-is("FamilyLog")) input').first().fill(`${MOCK}/familylog`)
+await page.locator('fieldset:has(legend:text-is("Musik")) input').first().fill(`${MOCK}/music`)
 await page.locator('fieldset:has(legend:has-text("DK live")) input[type="password"]').nth(0).fill('mock-ais-key-1')
 await page.locator('fieldset:has(legend:has-text("DK live")) input[type="password"]').nth(1).fill('mock-rejse-key-2')
 await page.locator('fieldset:has(legend:has-text("DK live")) input[type="password"]').nth(2).fill('mock-tomtom-key-3')
 await page.locator('fieldset:has(legend:has-text("DK live")) input[type="password"]').nth(3).fill('mock-windy-key-4')
 await page.click('button:has-text("Gem opsætning")')
 await page.waitForSelector('text=Gemt.')
+await page.waitForSelector('.nav nav a:text-is("LogMyLife")')
+check(await navHas('SLQ DL'), 'turned on, SLQ DL and LogMyLife are in the bar at once')
 const setup = await page.evaluate(async () => (await fetch('/api/admin/setup')).text())
 check(!setup.includes('mock-windy-key-4') && setup.includes('"windyKeySet":true'), 'a key does not come back to the browser')
 check(true, 'setup saved')
@@ -116,6 +134,12 @@ check(true, 'family member created')
 const aktier = page.locator('input[aria-label="mor: Aktier"]')
 check(!(await aktier.isChecked()), 'Aktier is off by default for family')
 check(!(await page.locator('input[aria-label="mor: Kameraer"]').isChecked()), 'Kameraer is off by default for family')
+check(await page.locator('input[aria-label="mor: Musik"]').isChecked(), 'Musik is on by default for family')
+await page.click('tbody tr:has(th:has-text("soren")) button:has-text("Ret")')
+await page.locator('dialog label:has-text("FamilyLog-læsenøgle") input').fill('flk_mock_soren_1234')
+await page.click('dialog button:has-text("Gem")')
+await page.waitForSelector('dialog', { state: 'detached' })
+check(true, 'a FamilyLog read key set for the administrator')
 await shot('admin-users')
 
 // ---- Google, through the mock ------------------------------------------------------
@@ -159,7 +183,7 @@ await shot('links')
 
 // ---- LogMyLife ---------------------------------------------------------------------
 await go('logmylife')
-const dayOfYear = new Date().toLocaleDateString('sv-SE').slice(5)
+const dayOfYear = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Copenhagen' }).slice(5)
 await page.click('button:has-text("Nyt indlæg")')
 await page.fill('dialog input[required]:not([type="date"])', 'Første dag som kursusleder')
 await page.fill('dialog input[type="date"]', `2019-${dayOfYear}`)
@@ -298,7 +322,15 @@ check(true, 'prices arrive after the import, and the week is drawn')
 check((await page.textContent('.holdings tbody tr:has-text("Eksempel A/S")')).includes('6.000,00 DKK'), 'a dividend does not read as a sale')
 check((await page.textContent('.holdings tbody tr:has-text("Eksempel Fond")')).includes('2,5'), 'fractions of a fund')
 await shot('aktier')
+// The Madplan's dinners follow the weekday in the mock, Monday first; Wednesday has only a note.
+const DINNERS = ['Lasagne', 'Fiskefrikadeller', 'Rester fra i går', 'Boller i karry', 'Pizza', 'Ikke planlagt', 'Suppe med brød']
+const tonight = DINNERS[(await page.evaluate(() => new Date().getDay()) + 6) % 7]
 await go('familylog')
+await page.waitForSelector('.fl-madplan li.today', { timeout: 20_000 })
+check((await page.textContent('.fl-madplan li.today')).includes(`I aften${tonight}`), `the FamilyLog page has tonight's dinner: ${tonight}`)
+check(await page.locator('.fl-madplan li').count() === 7, 'and the next 7 days')
+await page.waitForSelector('.fl-month')
+check(true, 'and the month from Økonomi')
 await shot('familylog')
 
 // ---- the overview ------------------------------------------------------------------
@@ -309,12 +341,25 @@ await page.waitForFunction(() => window.slqMap?.getSource('flights'), null, { ti
 check(true, 'the map is in the dashboard itself')
 check(await page.locator('iframe').count() === 0, 'and no longer a frame')
 const hit = await page.evaluate(() => {
-  const r = document.querySelector('.map-free').getBoundingClientRect()
+  const r = document.querySelector('.map-pane').getBoundingClientRect()
   return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2).className
 })
-check(hit.includes('maplibregl-canvas'), 'the free part in the middle is the map itself')
+check(hit.includes('maplibregl-canvas'), 'the right half is the map itself')
+const halves = await page.evaluate(() => {
+  const pane = document.querySelector('.map-pane').getBoundingClientRect()
+  const panels = document.querySelector('.panels').getBoundingClientRect()
+  const bar = document.querySelector('.music-bar').getBoundingClientRect()
+  return {
+    half: Math.abs(pane.left - innerWidth / 2) <= 1 && Math.abs(pane.right - innerWidth) <= 1,
+    tall: Math.abs(pane.bottom - innerHeight) <= 1 && pane.top <= 52,
+    panels: panels.right <= pane.left + 1,
+    music: bar.right <= pane.left && innerHeight - bar.bottom < 24,
+    still: document.documentElement.scrollHeight <= innerHeight,
+  }
+})
+check(Object.values(halves).every(Boolean), `the map has the right half, the panels the left with the music at its foot ${JSON.stringify(halves)}`)
 const fits = await page.evaluate(() => {
-  const free = document.querySelector('.map-free').getBoundingClientRect()
+  const free = document.querySelector('.map-pane').getBoundingClientRect()
   const box = document.querySelector('.map-background').getBoundingClientRect()
   const m = window.slqMap
   const west = m.project([7.5, 57.9]), east = m.project([13, 53.3])
@@ -330,7 +375,7 @@ for (const source of LAYER_SOURCES) check(await features(source) > 0, `the map h
 const traffic = await page.evaluate(() => window.slqMap.getSource('traffic').serialize().data.features.map((f) => f.properties.title))
 check(traffic.length === 2 && !traffic.some((t) => t.includes('gammelt')), 'only what happened in the last six hours')
 const zoomBefore = await page.evaluate(() => window.slqMap.getZoom())
-const middle = await page.locator('.map-free').boundingBox()
+const middle = await page.locator('.map-pane').boundingBox()
 await page.mouse.move(middle.x + middle.width / 2, middle.y + middle.height / 2)
 await page.mouse.wheel(0, -400)
 await page.waitForFunction((z) => window.slqMap.getZoom() > z + 0.1, zoomBefore, { timeout: 5000 })
@@ -347,12 +392,18 @@ await page.mouse.down()
 await page.mouse.move(middle.x + 80, middle.y + 40, { steps: 8 })
 await page.mouse.up()
 await page.waitForTimeout(600)
-const afterDrag = await page.evaluate(() => window.slqMap.getCenter().toArray())
-check(Math.abs(afterDrag[0] - homeCentre[0]) < 0.01 && Math.abs(afterDrag[1] - homeCentre[1]) < 0.01, 'and cannot be dragged away from there')
+// The map's half is taller than wide: all of Denmark fits from north to south, and there is
+// room to go east to Bornholm, but no further.
+const afterDrag = await page.evaluate(() => {
+  const m = window.slqMap, bounds = m.getBounds()
+  return { lat: m.getCenter().lat, west: bounds.getWest(), east: bounds.getEast() }
+})
+check(Math.abs(afterDrag.lat - homeCentre[1]) < 0.01 && afterDrag.west >= 7.49 && afterDrag.east <= 15.41,
+  `and dragged, it stays between the North Sea and Bornholm ${JSON.stringify(afterDrag)}`)
 const edges = await page.evaluate(() => {
   const m = window.slqMap
   m.jumpTo({ center: [13.4, 52.5], zoom: 9 })               // Berlin
-  const b = document.querySelector('.map-background').getBoundingClientRect(), f = document.querySelector('.map-free').getBoundingClientRect()
+  const b = document.querySelector('.map-background').getBoundingClientRect(), f = document.querySelector('.map-pane').getBoundingClientRect()
   const south = m.unproject([f.left - b.left + f.width / 2, f.bottom - b.top]).lat
   m.jumpTo({ center: [2, 50], zoom: 9 })                    // the Channel
   const west = m.unproject([f.left - b.left, f.top - b.top + f.height / 2]).lng
@@ -408,16 +459,20 @@ const secrets = await page.evaluate(async () => (await Promise.all(['ships', 'tr
 check(!/mock-(ais|rejse|tomtom|windy)-key/.test(secrets), 'no key in what the map reads')
 const missing = await page.evaluate(async () => (await fetch('/api/s/dklive/map/settings')).status)
 check(missing === 404, 'the map reads only its layers')
-const bottoms = await page.evaluate(() => {
-  const end = document.querySelector('.bottom').getBoundingClientRect()
-  return { gap: Math.round(window.innerHeight - end.bottom), side: [...document.querySelectorAll('.bottom .block h2')].map((h) => h.textContent).join() }
+const scrolled = await page.evaluate(() => {
+  const area = document.querySelector('.panels-scroll')
+  area.scrollTop = area.scrollHeight
+  return area.scrollTop > 0 || area.scrollHeight <= area.clientHeight
 })
-check(bottoms.gap >= 0 && bottoms.gap < 30 && bottoms.side === 'Nyheder,Aktier,Formel 1', 'news, stocks and F1 sit at the bottom of the window')
+check(scrolled, 'the panels scroll on their own, the map stays')
+await page.evaluate(() => { document.querySelector('.panels-scroll').scrollTop = 0 })
 await page.waitForSelector('.block:has-text("Aktier") .week-chart svg path.week-line')
 check(await page.locator('.block:has-text("Aktier") .week-list li').count() === 2, 'the week of the holdings on the overview')
-for (const title of ['Nyheder', 'SLQ DL', 'Formel 1', 'LogMyLife', 'Links', 'Aktier', 'FamilyLog', 'Printere', 'Kameraer']) {
+for (const title of ['Madplan', 'Nyheder', 'SLQ DL', 'Formel 1', 'LogMyLife', 'Links', 'Aktier', 'FamilyLog', 'Printere', 'Kameraer']) {
   check(await page.locator(`.block h2:has-text("${title}")`).count() === 1, `overview has ${title}`)
 }
+check((await page.textContent('.madplan-block li.today')).includes(`I aften${tonight}`), 'the Madplan block starts with tonight')
+check(await page.locator('.madplan-block li').count() === 7, 'and has the week ahead')
 check(/\d\d:\d\d/.test(await page.textContent('.hero-clock time')), 'the clock shows')
 check((await page.textContent('.block:has-text("Links")')).includes('Infosys'), 'pinned link on the overview')
 check((await page.textContent('.block:has-text("Strøm")')).includes('MW'), 'the power block when Strøm is on')
@@ -438,6 +493,40 @@ await page.waitForSelector('.ping-panel')
 await shot('overview-ping')
 await page.click('h1')
 
+// ---- Musik: the bar, the popup, a playlist now, a speaker, this device ----------------
+const SONG_TITLES = ['Eksempelsang', 'En anden sang', 'Den tredje', 'Ønsket af Mor']
+await page.waitForFunction((titles) => titles.includes(document.querySelector('.music-bar .music-title')?.textContent), SONG_TITLES, { timeout: 15_000 })
+check(true, 'the music bar shows what plays')
+check(/\d+:\d\d \/ \d+:\d\d/.test(await page.textContent('.music-bar .music-time')), 'and how far into the song')
+await page.click('.music-open')
+await page.waitForSelector('dialog .music-lists button:has-text("Fest")')
+check(await page.locator('dialog .music-lists button[aria-pressed="true"]').allTextContents().then((t) => t.length === 1 && t[0].startsWith('Morgenradio')), 'the popup shows the playlist on the schedule now')
+await page.click('dialog .music-lists button:has-text("Fest")')
+await page.waitForSelector('dialog .note:has-text("Skifter om")')
+check(true, 'a playlist chosen says when the crossfade comes')
+await page.waitForSelector('dialog .music-lists button[aria-pressed="true"]:has-text("Fest")')
+check(await page.locator('dialog button:has-text("Tilbage til planen")').count() === 1, 'and the way back to the schedule')
+check(await page.locator('dialog .music-speakers li:has-text("Naboens")').count() === 0, 'a speaker the music server does not allow is not offered')
+check(await page.locator('dialog .note:has-text("1 højttalere mere er fundet")').count() === 1, 'but counted')
+await page.click('dialog .music-speakers li:has-text("Stue") .switch')
+await page.waitForSelector('dialog .music-speakers li:has-text("Stue") .switch[aria-pressed="true"]')
+check(true, 'a speaker turned on from the dashboard')
+const volumeSaved = page.waitForResponse((r) => r.url().endsWith('/api/s/music/volume'))
+await page.locator('dialog .music-volume input').fill('50')
+check((await volumeSaved).status() === 200 && await page.textContent('dialog .music-volume .meta') === '50 %', 'the volume set')
+const heard = page.waitForResponse((r) => r.url().includes('/api/s/music/stream'), { timeout: 15_000 })
+await page.click('dialog .music-speakers li:has-text("Lyt på denne enhed") .switch')
+const sound = await heard
+check(sound.status() === 200 && sound.headers()['content-type'] === 'audio/mpeg', 'this device gets the broadcast through the dashboard')
+await page.waitForSelector('.nav-listen', { timeout: 10_000 })
+check(await page.locator('dialog .music-speakers li:has-text("Lyt på denne enhed") .switch[aria-pressed="true"]').count() === 1, 'listening here is a switch that stays on')
+await shot('music-popup')
+await page.click('dialog button:has-text("Luk")')
+check((await page.textContent('.music-where')).includes('Stue, denne enhed'), 'the bar says where the music is heard')
+await page.click('.nav-listen')
+await page.waitForSelector('.nav-listen', { state: 'detached' })
+check(true, 'one press in the top bar stops it here')
+
 // ---- the log ------------------------------------------------------------------------
 await go('admin')
 await page.click('.segmented button:text-is("Log")')
@@ -449,6 +538,17 @@ await page.fill('.log-head input[type="search"]', 'noget der ikke findes')
 await page.waitForSelector('.log-page .empty')
 check(true, 'the log can be searched')
 await shot('log')
+
+await page.click('.segmented button:has-text("Opsætning")')
+await page.waitForSelector('fieldset:has(legend:text-is("Musik")) .status')
+check((await page.textContent('fieldset:has(legend:text-is("Musik")) .status')).includes('Svarer. 3 playlister, 2 højttalere.'), 'Admin says the music server answers')
+await page.locator('fieldset:has(legend:text-is("Sektioner")) label:has-text("SLQ DL") input').uncheck()
+await page.click('button:has-text("Gem opsætning")')
+await page.waitForSelector('.nav nav a:text-is("SLQ DL")', { state: 'detached' })
+check(await page.locator('legend:text-is("SLQ DL")').count() === 0, 'a section turned off leaves the bar and the setup page')
+await go('')
+await page.waitForSelector('.block h2:has-text("Nyheder")')
+check(await page.locator('.block h2:has-text("SLQ DL")').count() === 0, 'and the overview')
 
 // ---- themes -------------------------------------------------------------------------
 const shownTheme = () => page.evaluate(() => document.documentElement.dataset.theme)
@@ -475,6 +575,7 @@ for (const theme of ['win7', 'winxp', 'vs-blue', 'vs-light', 'vs-dark']) {
   await page.selectOption('.nav-theme', theme)
   await page.waitForTimeout(300)
   await noOverflow(`theme ${theme}`)
+  await shot(`theme-${theme}`)
 }
 await page.selectOption('.nav-theme', 'dark')
 await landOfTheMap('#1f323d')
@@ -497,6 +598,9 @@ check(await page.locator('.nav nav a:has-text("Kameraer")').count() === 0, 'fami
 check(await page.locator('.block h2:has-text("Kameraer")').count() === 0, 'nor on the overview')
 check(await page.locator('.block h2:has-text("Printere")').count() === 1, 'but family has Printere')
 check(await page.locator('.block h2:has-text("Links")').count() === 0, 'and no Links panel without links')
+check(await page.locator('.block h2:has-text("Madplan")').count() === 1, 'the family sees the Madplan, through one key')
+check(await page.locator('.music-bar').count() === 1, 'and the music')
+check(await page.locator('.nav nav a:text-is("SLQ DL")').count() === 0, 'and not what is turned off')
 const denied = await page.evaluate(async () => (await fetch('/api/s/aktier/state')).status)
 check(denied === 403, 'the API refuses a section the account does not have')
 const cameraDenied = await page.evaluate(async () => (await fetch('/api/s/cameras/1/frame.jpg')).status)

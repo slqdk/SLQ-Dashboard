@@ -1,6 +1,7 @@
 /** How far the map goes: Denmark and Germany down to Hamburg. MapLibre's own maxBounds keeps
- *  the whole canvas inside the bounds, but the canvas reaches far under the panels, so what
- *  is limited here is the free part in the middle. No map in here, so it can be tested. */
+ *  the whole canvas inside the bounds; what is limited here is the free part of the canvas,
+ *  the part no panel lies on (since December 2026 all of the map's half of the overview).
+ *  No map in here, so it can be tested. */
 
 export type Corners = [[number, number], [number, number]]
 

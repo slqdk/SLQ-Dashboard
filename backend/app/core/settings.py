@@ -34,6 +34,10 @@ DEFAULTS: dict = {
     "homeName": "",             # set in Admin; the middle of Denmark until then
     "homeLat": 56.0,
     "homeLon": 10.0,
+    # ---- the sections ----
+    # Off for everyone, admins too; nothing is deleted, and other sections still
+    # write to LogMyLife. Søren turned these two off "for nu" in December 2026.
+    "sectionsOff": ["latenight", "logmylife"],
     # ---- Google (read only) ----
     "googleClientId": "",
     "googleClientSecret": "",   # never sent back to the browser
@@ -47,6 +51,7 @@ DEFAULTS: dict = {
     "photoContact": "",         # Planespotters asks who is calling; no contact, no aircraft photos
     # ---- other apps ----
     "familylogUrl": "",         # http://30.11.0.108:8081
+    "musicUrl": "",             # http://30.11.8.110:8765, Y2KMusicServer
     # ---- Nyheder ----
     "newsFeeds": DEFAULT_FEEDS,
     # ---- SLQ DL ----
@@ -64,11 +69,12 @@ ENV_OVERRIDES = {
     "googleClientId": "APP_GOOGLE_CLIENT_ID",
     "googleClientSecret": "APP_GOOGLE_CLIENT_SECRET",
     "familylogUrl": "APP_FAMILYLOG_URL",
+    "musicUrl": "APP_MUSIC_URL",
     "go2rtcUrl": "APP_GO2RTC_URL",
 }
 
 SECRET_KEYS = {"googleClientSecret", "nordnetApiKey", "youtubeApiKey", "aisstreamKey", "rejseplanenKey", "tomtomKey", "windyKey"}
-URL_KEYS = {"publicUrl", "familylogUrl", "go2rtcUrl"}
+URL_KEYS = {"publicUrl", "familylogUrl", "musicUrl", "go2rtcUrl"}
 TEXT_KEYS = {"googleClientId", "homeName", "photoContact"}
 NORDNET_MODES = ("off", "api", "csv")
 PRICE_AREAS = ("DK1", "DK2")
@@ -162,6 +168,12 @@ def _clean(key: str, value):
         return number
     if key == "newsFeeds":
         return _clean_feeds(value)
+    if key == "sectionsOff":
+        from ..sections import SECTIONS        # here, not at the top: the sections import this module
+        known = [s.id for s in SECTIONS]
+        if not isinstance(value, list) or any(v not in known for v in value):
+            raise Invalid("sectionsOff skal være en liste af sektioner.")
+        return [i for i in known if i in value]
     if key == "dkliveLayers":
         if not isinstance(value, list) or any(v not in DKLIVE_LAYERS for v in value):
             raise Invalid("dkliveLayers skal være en liste af kortets lag.")

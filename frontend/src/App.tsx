@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Admin } from './admin/Admin'
 import { api } from './core/api'
 import { clock, longDate } from './core/format'
+import { listen, useListening } from './core/listen'
 import { Ping } from './core/Ping'
 import { readRoute, SECTIONS } from './core/routes'
 import { savedTheme, showTheme, THEMES, type Theme } from './core/theme'
@@ -14,6 +15,7 @@ import { DkLive } from './sections/DkLive'
 import { LateNight } from './sections/LateNight'
 import { Links } from './sections/Links'
 import { LogMyLife } from './sections/LogMyLife'
+import { Music } from './sections/Music'
 import { Printers } from './sections/Printers'
 import { Calendar, F1, FamilyLog, News, NoAccess } from './sections/Simple'
 
@@ -59,6 +61,17 @@ function Login({ needsSetup, onDone }: { needsSetup: boolean; onDone: (u: User) 
   )
 }
 
+/** While the radio plays in this browser, from any page: one press stops it. */
+function Listening() {
+  const here = useListening()
+  if (!here.on) return null
+  return (
+    <button className="nav-listen" aria-pressed="true" title="Slå lyden fra på denne enhed" onClick={() => void listen(false)}>
+      <span className="nav-listen-bars" aria-hidden="true"><span /><span /><span /></span>Lytter her
+    </button>
+  )
+}
+
 function SmallClock() {
   const now = useNow(1000)
   return (
@@ -78,6 +91,14 @@ export function App() {
   const [theme, setTheme] = useState<Theme>(savedTheme)
 
   const lost = useCallback(() => setUser(null), [])
+  // Admin turned a section on or off: the bar shows what the person may open now.
+  const reloadUser = useCallback(async () => {
+    try {
+      setUser((await api<{ user: User | null }>('/api/auth/status')).user)
+    } catch {
+      /* the next page load will have it */
+    }
+  }, [])
   const signedIn = user?.id
   const theirs = user?.theme
 
@@ -124,6 +145,7 @@ export function App() {
         </nav>
         <div className="nav-right">
           {path !== '' && <SmallClock />}
+          <Listening />
           <Ping />
           <select className="nav-theme" aria-label="Tema" value={theme} onChange={(e) => chooseTheme(e.target.value)}>
             {THEMES.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
@@ -140,12 +162,13 @@ export function App() {
       {allowed && section?.id === 'logmylife' && <LogMyLife onAuthLost={lost} />}
       {allowed && section?.id === 'aktier' && <Aktier onAuthLost={lost} />}
       {allowed && section?.id === 'familylog' && <FamilyLog user={user} onAuthLost={lost} />}
+      {allowed && section?.id === 'music' && <Music onAuthLost={lost} />}
       {allowed && section?.id === 'f1' && <F1 onAuthLost={lost} />}
       {allowed && section?.id === 'latenight' && <LateNight user={user} onAuthLost={lost} />}
       {allowed && section?.id === 'printers' && <Printers onAuthLost={lost} />}
       {allowed && section?.id === 'cameras' && <Cameras onAuthLost={lost} />}
       {allowed && section?.id === 'links' && <Links onAuthLost={lost} />}
-      {path === 'admin' && user.role === 'admin' && <Admin me={user} onAuthLost={lost} />}
+      {path === 'admin' && user.role === 'admin' && <Admin me={user} onAuthLost={lost} onSectionsChanged={() => void reloadUser()} />}
     </div>
   )
 }

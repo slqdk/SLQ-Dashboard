@@ -6,18 +6,22 @@ sin egen LXC på Proxmox. Lavet til pc'en; på telefonen virker det bare.
 
 | Sektion | Hvad | Kilde |
 |---|---|---|
-| **Overblik** | Danmarkskortet som zoombar baggrund med de seneste 6 timer, og ovenpå dato og tid, Dagsbåndet (kalender, elpris og vejr på én tidsakse) og noget fra hver sektion | Alle |
+| **Overblik** | To halvdele: Danmarkskortet til højre med de seneste 6 timer, til at zoome og klikke i. Til venstre dato og tid, Dagsbåndet (kalender, elpris og vejr på én tidsakse), madplanen og noget fra hver sektion, og musikken i bunden | Alle |
 | **Kalender** | Din Google-kalender, kun læsning | Google Calendar API, én konto pr. person |
 | **DK live** | Elpriser, trafik og opdateringer. Kortets 18 lag slås til og fra i Admin | Direkte fra kilderne: adsb.lol, AISStream, 112-puls, Vejdirektoratet, Rejseplanen, Autobahn, DMI, Energi Data Service, Politi Update og flere. Fire af dem kræver en gratis nøgle |
 | **Nyheder** | Overskrifter og korte tekster uden reklamer | RSS, hentet af serveren (DR og TV 2 som standard) |
 | **LogMyLife** | Din egen vandrette tidslinje, der husker alt, med billeder og filer, og som kan eksporteres | Dine indlæg, Google, Dagbog, FamilyMap, Strava-eksport |
 | **Aktier** | Din beholdning, ugens udvikling, snitkurs, udbytte og resultat pr. år | CSV-udtræk fra Nordnet, som du selv importerer, og kurser fra Yahoo Finance |
-| **FamilyLog** | Månedens forbrug og søgning, kun læsning | FamilyLog 0.5.0 med læsenøgle pr. person |
+| **FamilyLog** | Madplanen for de næste 7 dage, månedens forbrug og søgning, kun læsning | FamilyLog 0.7.1 med læsenøgle pr. person. Madplanen er familiens og læses med én nøgle |
+| **Musik** | Husets radio: hvad der spiller, pause med fade, næste, lydstyrke, en playliste lige nu, cast-højttalere og Lyt på denne enhed | Y2KMusicServer på netværket |
 | **Formel 1** | Sæsonens sessioner, ikke noget live | Jolpica |
 | **SLQ DL** | Late night-historie, dato for dato, og de nyeste monologer | Egen database med kilder, YouTube |
 | **Printere** | Status på printerne: fremskridt, tid tilbage, temperaturer. Kun læsning | Bambu Lab-printere direkte på netværket |
 | **Kameraer** | Billeder og live-video bag login. Familien får det kun, hvis du vælger det | Tapo C200 gennem go2rtc |
 | **Links** | Dine links i mapper | Egen database |
+
+SLQ DL og LogMyLife er slået fra fra start. Sektioner slås til og fra for alle under
+**Admin → Opsætning → Sektioner**. Intet slettes, og hvem der har adgang, huskes.
 | **Admin** | Familiens brugere, al opsætning, og loggen med status på hver kilde | |
 
 Øverst til højre står ping-indikatoren: **Her** er svartiden fra din browser til

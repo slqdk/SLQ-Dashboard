@@ -1,0 +1,98 @@
+"""Musik's API, under /api/s/music. Everyone with the section may play, pause,
+choose playlists and turn speakers on and off; the address is set in Admin."""
+from __future__ import annotations
+
+from fastapi import APIRouter, HTTPException, Response
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
+
+from . import client
+
+router = APIRouter(prefix="/api/s/music", tags=["music"])
+
+
+class Choice(BaseModel):
+    ids: list[int]
+
+
+class Volume(BaseModel):
+    percent: int
+
+
+def _run(fn, *args):
+    try:
+        return fn(*args)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    except client.Unavailable as exc:
+        raise HTTPException(502, str(exc))
+
+
+@router.get("/state")
+def state():
+    return client.current()
+
+
+@router.post("/play")
+def play():
+    return _run(client.play)
+
+
+@router.post("/pause")
+def pause():
+    return _run(client.pause)
+
+
+@router.post("/next")
+def next_song():
+    return _run(client.next_song)
+
+
+@router.post("/playlist")
+def playlist(body: Choice):
+    return _run(client.choose, body.ids)
+
+
+@router.post("/volume")
+def volume(body: Volume):
+    return _run(client.volume, body.percent)
+
+
+@router.post("/speakers/discover")
+def discover():
+    return _run(client.discover)
+
+
+@router.post("/speakers/{speaker_id}/play")
+def speaker_on(speaker_id: str):
+    return _run(client.speaker, speaker_id, True)
+
+
+@router.post("/speakers/{speaker_id}/stop")
+def speaker_off(speaker_id: str):
+    return _run(client.speaker, speaker_id, False)
+
+
+@router.get("/stream")
+async def stream():
+    """The radio in this browser. X-Accel-Buffering keeps a proxy in front from
+    holding the sound back in its buffers."""
+    try:
+        body = await client.stream()
+    except client.Unavailable as exc:
+        raise HTTPException(502, str(exc))
+    return StreamingResponse(body, media_type="audio/mpeg",
+                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+
+@router.get("/art/{track_id}")
+def art(track_id: int):
+    try:
+        found = client.art(track_id)
+    except client.Unavailable as exc:
+        raise HTTPException(502, str(exc))
+    if found is None:
+        raise HTTPException(404, "Nummeret har intet billede.")
+    content, kind = found
+    return Response(content, media_type=kind, headers={"Cache-Control": "private, max-age=86400",
+                                                       "X-Content-Type-Options": "nosniff"})

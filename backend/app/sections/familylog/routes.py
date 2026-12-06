@@ -25,4 +25,5 @@ def search(request: Request, q: str = ""):
 def sync(request: Request):
     """Fetch now, for the button on the page."""
     client.sync_user(request.state.user["id"])
+    client.sync_madplan()
     return client.state(request.state.user["id"])

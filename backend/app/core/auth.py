@@ -104,8 +104,15 @@ def _all_section_ids() -> list[str]:
     return [x.id for x in SECTIONS]
 
 
-def sections_of(me: dict) -> list[str]:
-    """The sections this account may open, in registry order."""
+def section_on(section_id: str) -> bool:
+    """False when Admin → Opsætning has turned the section off for everyone."""
+    from . import settings
+    return section_id not in (settings.load().get("sectionsOff") or [])
+
+
+def granted_sections(me: dict) -> list[str]:
+    """What Admin → Brugere gave the account, whether the section is on or not, so
+    that turning one off and on again leaves everyone's access as it was."""
     every = _all_section_ids()
     if me.get("role") == "admin":
         return every
@@ -114,6 +121,11 @@ def sections_of(me: dict) -> list[str]:
                            (me["id"],)).fetchall()
     have = {r["section_id"] for r in rows}
     return [i for i in every if i in have]
+
+
+def sections_of(me: dict) -> list[str]:
+    """The sections this account may open now, in registry order."""
+    return [i for i in granted_sections(me) if section_on(i)]
 
 
 def set_sections(uid: int, section_ids: list[str]) -> list[str]:

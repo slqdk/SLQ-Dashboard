@@ -11,8 +11,9 @@ from .familylog import SECTION as familylog
 from .latenight import SECTION as latenight
 from .links import SECTION as links
 from .logmylife import SECTION as logmylife
+from .music import SECTION as music
 from .news import SECTION as news
 from .printers import SECTION as printers
 
-SECTIONS: list[Section] = [calendar, dklive, news, logmylife, aktier, familylog, f1, latenight,
+SECTIONS: list[Section] = [calendar, dklive, news, logmylife, aktier, familylog, music, f1, latenight,
                            printers, cameras, links]

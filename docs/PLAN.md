@@ -1,13 +1,16 @@
 # SLQ Dashboard: plan and status
 
-Last updated 2026-11-06. Read this before changing anything.
+Last updated 2026-12-06. Read this before changing anything.
 
-## Decided by Søren (2026-11-06)
+## Decided by Søren (2026-11-06, 2026-12-06)
 
 | Topic | Decision |
 |---|---|
 | Shape | An overview page with info from all sections, then a page per section |
-| Overview, from 2026-11-06 | The map of Denmark is the background and can be zoomed, and everything else lies on top of it. Date to the far left, clock to the far right, Dagsbåndet between them, and that top bar low. News, stocks and F1 fixed to the bottom. No Kalender or DK live blocks: the band carries the calendar, the map carries DK live |
+| Overview, from 2026-12-06 | "Kortet med dklive skal fylde hele den ene side (50%)": the map has the right half at full height, to drag, zoom and click. The rest is in the left half, "sektioneret": date, clock and Dagsbåndet on top, then the sections in two columns, which scroll. The music bar at the bottom of the left half. No Kalender or DK live blocks: the band carries the calendar, the map carries DK live. (From 2026-11-06 to 0.9.0 the map was the background with everything on top of it) |
+| SLQ DL and LogMyLife | "Fjern David Letterman og LogMyLife for nu": turned off in Admin → Opsætning → Sektioner, not deleted. They come back with a tick |
+| Musik | Control of his music server (Y2KMusicServer, "radio knak"): choose a playlist to hear now, and it fades over to it. A popup from a bar at the bottom. Cast speakers chosen from the dashboard, and "Lyt på denne enhed" as a switch among them |
+| Madplan | FamilyLog's dinner plan for the next 7 days, on one of the pages: it is on the FamilyLog page and on the overview |
 | The map | "Modificeret til den her app": built into the dashboard, not dk-live in a frame, with the API keys entered again in Admin. Only things from the last 6 hours, with a toggle for each layer under Admin → Opsætning → DK live og kortet. Only Denmark and Germany down to Hamburg: no further out and no dragging across Europe |
 | Aktier | A weekly graph of what he holds |
 | Target | Desktop PCs. Phones only have to work |
@@ -42,7 +45,7 @@ section registry, `update.sh`), same as SLQ Hub and FamilyLog.
 
 | Section | State |
 |---|---|
-| Overview | Works. The map fills the window under the panels: date, clock, a sentence built from the data and Dagsbåndet on top, blocks either side, news, stocks and F1 at the bottom. Fits the window; the side columns scroll if they must |
+| Overview | Works. Two halves since 0.9.0: the map on the right; on the left date, clock, a sentence built from the data and Dagsbåndet, then the sections in two columns that scroll, and the music bar at the foot |
 | Ping indicator | Works. Browser → server round trip, page load; server → Cloudflare, Google, FamilyLog by TCP connect; load average |
 | Admin | Works. Users, roles, sections per user, passwords, sign out, setup of everything, lists of printers and cameras |
 | Kalender | Works, run against real Google. Every ticked calendar in Google's colours, the main one also goes to LogMyLife |
@@ -52,7 +55,8 @@ section registry, `update.sh`), same as SLQ Hub and FamilyLog.
 | Formel 1 | Works, run against real Jolpica |
 | SLQ DL | Works. 95 facts, each with a source; admin can add and edit. Newest monologues from YouTube |
 | Links | Works. Folder tree per person, pinned links on the overview, drag to move |
-| FamilyLog | Works, run against a real FamilyLog on its `read-keys` branch. Month's spending, search, Dagbog and FamilyMap into LogMyLife |
+| FamilyLog | Works, run against a real FamilyLog on its `read-keys` branch. Month's spending, search, Dagbog and FamilyMap into LogMyLife. The Madplan's next 7 days (0.9.0) need FamilyLog 0.7.1, and ran against tests and a stand-in only |
+| Musik | Built (0.9.0) against Y2KMusicServer 1.2.1's own code, run against a stand-in: what plays, play, pause with a fade, next, volume, a playlist now, cast speakers, and the sound in the browser |
 | Printere | Built. One MQTT connection per printer, read only. Run against `tools/mock_printer.py`, never a real printer |
 | Kameraer | Built. Pictures every 5 seconds, live video in H.264 through the login, go2rtc behind it. Run in Chrome against real go2rtc and an RTSP test source, never a real C200 |
 | Aktier | Works from Nordnet's CSV export, run on a real one: holdings, average cost, dividends and results per year, and the week as one line for all holdings with a sparkline for each. Prices from Yahoo, run on the real holdings: 10 of 11 found |
@@ -121,6 +125,48 @@ cause, not a seen one: the log will show the answer, and if it is 403 the addres
 blocked and only asking them helps. Either way the job now asks only when the prices run
 out, keeps them over a restart, and leaves the snapshot alone while no layer shows it.
 
+## Musik, the Madplan and the section switch (0.9.0)
+**Musik.** Y2KMusicServer has no login: anyone on the LAN may drive it. So the dashboard is
+the gate, and `sections/music/client.py` passes on a fixed set of actions by fixed paths, the
+ones its own phone page and cast panel use; a test parses the file for them. Nothing from the
+browser goes into an address but a speaker id the server itself listed, and only speakers
+the music server allows are offered: that list is the music server's own, under Cast in its
+admin. The page asks `/api/s/music/state` every 4 seconds and gets what the dashboard heard
+within 2.5 seconds, so many pages cost the server one question. The overview reads the
+job's copy, as always.
+
+Choosing a playlist posts the selection; the server waits 5 seconds for more changes, sweeps
+the queue, refills it and crossfades into the first new song, or starts the music if it was
+quiet. A fading pause holds the music at silence, so it is lifted first, or the new song
+would start silent. "Tilbage til planen" sends an empty selection: the server's timeslots
+decide again. The volume is the server's trim, 10 to 100 % of its master, on every speaker
+at once.
+
+"Lyt på denne enhed" plays the server's `/stream?format=mp3` through the dashboard, behind its
+login: the page is https and the server plain http, and a phone outside the house cannot
+reach the server anyway. `X-Accel-Buffering: no` keeps Nginx Proxy Manager from holding the
+sound in its buffers. One player for the whole app (`core/listen.ts`), so it plays on while
+the person moves between pages, and "Lytter her" in the top bar turns it off from anywhere.
+It tries again three times when the stream breaks. Pausing a live stream would go on
+downloading it, so turning it off empties the source.
+
+The deployed server is a container on Proxmox, and the code on GitHub is a Windows service;
+the dashboard was built against v1.2.1 there, and Admin says what the real one answers.
+
+**The Madplan.** FamilyLog 0.7.1 lets a read key read `/api/madplan/week`, the week around a
+date, Monday to Sunday, and nothing else of the Madplan (its branch `madplan-read`, with
+tests that a key can change nothing there). The dinner plan is the family's, so one key
+reads it for everyone with the FamilyLog section: administrators' keys first, the next if
+one is refused, and the days already here stay while FamilyLog cannot be reached. Seven
+days can run into next week, so up to two weeks are read, every 10 minutes and when a key
+is set.
+
+**The section switch.** `sectionsOff` in the settings: a section turned off is gone for
+everyone, administrators too, from the bar, the overview, Admin and the API, and its jobs
+skip their turns. Nothing is deleted, and who was given it is kept for when it comes back.
+Kalender and FamilyLog still write to LogMyLife while it is off, so it has everything when
+it is turned on. A new install starts with SLQ DL and LogMyLife off.
+
 ## Not verified
 
 - The Docker image, `proxmox/create-lxc.sh` and the go2rtc image have never run: no
@@ -144,6 +190,11 @@ out, keeps them over a restart, and leaves the snapshot alone while no layer sho
   audio is left out on purpose, and how fast a frame arrives is unmeasured.
 - YouTube: the RSS feed answered 404 from where this was built, and neither it nor the
   Data API has run against the real thing. The keep rules ran on real titles.
+- The music server: built from Y2KMusicServer 1.2.1's controllers and run against a
+  stand-in made from them. Casting to real speakers, and the real broadcast in a browser,
+  have not run; the stand-in sends silent MP3 frames, which Chromium played. The deployed
+  server is a container, the code on GitHub a Windows service: the versions may differ.
+- The Madplan against a real FamilyLog: FamilyLog's own tests on the branch, and a stand-in.
 - SLQ DL's dates were read from the linked pages, not checked against a second
   source one by one. One is inferred: NBC naming Leno, 6 June 1991. The source says
   "two weeks later" than 23 May and cites a New York Times article of 7 June.
@@ -158,15 +209,15 @@ The keys are `aisstreamKey`, `rejseplanenKey`, `tomtomKey` and `windyKey`, in Ad
 rest needs no key. A layer that is off is not fetched, and `jobs.kick()` starts one that
 is switched on.
 
-The panels lie on top, so the map is told what they leave free (`.map-free`): `setPadding`
-keeps Denmark, the buttons, the zoom and the popups in that part, and it refits until
-someone moves the map. `DK` goes back to the whole map. On a phone the map is a block of
-its own above the panels.
+Since 0.9.0 the map has the right half to itself. `LiveMap` is still told which part of it
+is free (`free`, now the whole pane): `setPadding` keeps Denmark, the buttons, the zoom and
+the popups there, and it refits until someone moves the map. `DK` goes back to the whole
+map. On a phone the map comes after the panels, as a block of its own.
 
-How far it goes is in `map/limit.ts`. `maxBounds` will not do: it keeps the whole canvas
-inside the bounds, and the canvas reaches far under the panels. So `LiveMap` wraps
-`transform.getConstrained` and limits the free part instead, and the zoom that fits the
-area in it is the minimum zoom. That method is not public API: the browser check fails if
+How far it goes is in `map/limit.ts`. `LiveMap` wraps `transform.getConstrained` and limits
+the free part, and the zoom that fits the area in it is the minimum zoom. The half is taller
+than wide, so at that zoom all of Denmark fits from north to south, and there is room to
+go east as far as Bornholm. That method is not public API: the browser check fails if
 an update of MapLibre changes it. MapLibre 5 and later have an option for this. 4.7.1 is
 kept for now.
 
@@ -213,6 +264,8 @@ One of his 11 holdings is unknown to Yahoo and shows as "uden kurs". Holdings ar
 fresh as the last import.
 
 ### Next, roughly in order
+1. Merge FamilyLog's `madplan-read` and update FamilyLog, set the music server's address in
+   Admin, give the family Musik, and allow the speakers in the music server's admin
 1. Finish the deploy on CT 109, then the real Google connect
 2. Enter the map's keys in Admin, and set the FamilyLog keys
 3. Add the real printers and cameras in Admin, and fix what they turn up

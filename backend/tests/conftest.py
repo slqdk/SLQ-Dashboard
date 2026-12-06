@@ -14,8 +14,8 @@ from pathlib import Path
 import pytest
 
 BACKEND = Path(__file__).resolve().parent.parent
-_PINS = ("APP_FAMILYLOG_URL", "APP_PUBLIC_URL", "APP_TIMEZONE", "APP_GOOGLE_CLIENT_ID", "APP_GOOGLE_CLIENT_SECRET",
-         "APP_LIVE_MOCK")
+_PINS = ("APP_FAMILYLOG_URL", "APP_MUSIC_URL", "APP_PUBLIC_URL", "APP_TIMEZONE", "APP_GOOGLE_CLIENT_ID",
+         "APP_GOOGLE_CLIENT_SECRET", "APP_LIVE_MOCK")
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -39,6 +39,9 @@ def fresh_db(_isolate_data):
     for name in ("app.db", "app.db-wal", "app.db-shm", "settings.json", "secret.key", "f1-schedule.json"):
         (data / name).unlink(missing_ok=True)
     shutil.rmtree(data / "logmylife", ignore_errors=True)
+    # Every section on, so each test reaches its section; tests of the switch itself
+    # remove this file to see the defaults.
+    (data / "settings.json").write_text('{"sectionsOff": []}', encoding="utf-8")
     auth._failures.clear()
     for s in SECTIONS:
         if s.reset:

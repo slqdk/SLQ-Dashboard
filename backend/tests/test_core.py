@@ -1,6 +1,8 @@
 """The shell: first run, accounts, section access, setup."""
 from __future__ import annotations
 
+import pytest
+
 
 def test_first_account_is_admin_and_second_setup_is_refused(fresh_db):
     from fastapi.testclient import TestClient
@@ -205,3 +207,55 @@ def test_the_log_file_and_the_ring_hold_no_key(client):
         handler.flush()
     assert "hemmelig" not in str(logs.recent()) and "hemmelig" not in logs.tail(50)
     assert "hemmelig" not in client.get("/api/admin/log").text
+
+
+# ---- the section switch ------------------------------------------------------------
+
+def test_slq_dl_and_logmylife_start_turned_off(fresh_db):
+    from app.core import auth, settings
+    settings.path().unlink()                    # the defaults, as on a new install
+    assert settings.load()["sectionsOff"] == ["latenight", "logmylife"]
+    assert not auth.section_on("latenight") and not auth.section_on("logmylife") and auth.section_on("news")
+
+
+def test_a_section_turned_off_is_gone_for_everyone_and_comes_back(client, family):
+    assert "news" in family.get("/api/auth/status").json()["user"]["sections"]
+    assert client.put("/api/admin/setup", json={"sectionsOff": ["news"]}).status_code == 200
+    assert "news" not in client.get("/api/auth/status").json()["user"]["sections"]      # admins too
+    assert "news" not in family.get("/api/auth/status").json()["user"]["sections"]
+    assert client.get("/api/s/news/items").status_code == 403
+    assert "news" not in client.get("/api/overview").json()["blocks"]
+    listed = {s["id"]: s["on"] for s in client.get("/api/admin/sections").json()}
+    assert listed["news"] is False and listed["music"] is True
+    # What each person was given is kept for when it is turned on again.
+    row = next(u for u in client.get("/api/admin/users").json() if u["id"] == family.user_id)
+    assert "news" in row["sections"]
+    assert client.put("/api/admin/setup", json={"sectionsOff": []}).status_code == 200
+    assert "news" in family.get("/api/auth/status").json()["user"]["sections"]
+    assert client.get("/api/s/news/items").status_code == 200
+
+
+def test_a_section_turned_off_leaves_the_setup_page(client):
+    client.put("/api/admin/setup", json={"sectionsOff": ["latenight"]})
+    setup = client.get("/api/admin/setup").json()
+    assert "latenight" not in setup["status"] and "music" in setup["status"]
+
+
+@pytest.mark.parametrize("value", [["nope"], "news", [1], None])
+def test_only_known_sections_can_be_turned_off(client, value):
+    assert client.put("/api/admin/setup", json={"sectionsOff": value}).status_code == 400
+
+
+def test_the_order_of_the_sections_is_kept_whatever_the_order_sent(client):
+    out = client.put("/api/admin/setup", json={"sectionsOff": ["logmylife", "latenight", "logmylife"]}).json()
+    assert out["settings"]["sectionsOff"] == ["logmylife", "latenight"]
+
+
+def test_a_section_turned_off_skips_its_jobs(client):
+    from app.core import jobs
+    ran: list[str] = []
+    client.put("/api/admin/setup", json={"sectionsOff": ["news"]})
+    jobs._turn("news.0", lambda: ran.append("news"), "news")
+    jobs._turn("music.0", lambda: ran.append("music"), "music")
+    jobs._turn("netwatch", lambda: ran.append("netwatch"))
+    assert ran == ["music", "netwatch"]

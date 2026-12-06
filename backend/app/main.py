@@ -209,7 +209,7 @@ class KeyBody(BaseModel):
 
 
 def _user_row(u: dict, online: set[int]) -> dict:
-    return {**u, "sections": auth.sections_of(u), "online": u["id"] in online,
+    return {**u, "sections": auth.granted_sections(u), "online": u["id"] in online,
             "familylogKey": familylog.key_hint(u["id"])}
 
 
@@ -275,6 +275,7 @@ def admin_familylog_key(uid: int, body: KeyBody):
     if auth.get_user(uid) is None:
         raise HTTPException(404, "Kontoen findes ikke.")
     familylog.set_key(uid, body.key)
+    jobs.kick()                                 # the Madplan and the person's own data, now
     return {"familylogKey": familylog.key_hint(uid)}
 
 
@@ -303,7 +304,7 @@ def admin_delete_user(uid: int, request: Request):
 def _setup_view(request: Request) -> dict:
     status = {}
     for s in SECTIONS:
-        if s.setup:
+        if s.setup and auth.section_on(s.id):
             try:
                 status[s.id] = s.setup()
             except Exception as exc:
@@ -332,6 +333,8 @@ def _sources() -> list[dict]:
     """What each section last heard from where it gets its data."""
     out: list[dict] = []
     for s in SECTIONS:
+        if not auth.section_on(s.id):
+            continue
         try:
             if s.sources:
                 out += s.sources()
@@ -364,7 +367,8 @@ def sections(request: Request):
 
 @app.get("/api/admin/sections")
 def all_sections():
-    return [{"id": s.id, "title": s.title, "familyDefault": s.family_default} for s in SECTIONS]
+    return [{"id": s.id, "title": s.title, "familyDefault": s.family_default, "on": auth.section_on(s.id)}
+            for s in SECTIONS]
 
 
 # ---------- the frontend ----------

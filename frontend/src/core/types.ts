@@ -178,9 +178,25 @@ export interface LateNightBlock {
   monologues: Monologue[]
 }
 
+export interface MadplanDay {
+  day: string
+  dish: string
+  note: string
+  minutes: number | null
+  category: string
+}
+
+/** The family's next 7 days of dinners, read from FamilyLog with one key. */
+export interface Madplan {
+  days: MadplanDay[]
+  checkedAt: string | null
+  error: string
+}
+
 export interface FamilyLogState {
   address: boolean
   connected: boolean
+  madplan?: Madplan
   checkedAt?: string
   error?: string
   added?: number
@@ -244,9 +260,51 @@ export interface StockWeek {
   missing: string[]
 }
 
+export interface MusicTrack {
+  id: number
+  title: string
+  artist: string
+  position: number
+  duration: number
+}
+
+export interface MusicPlaylist {
+  id: number
+  name: string
+  count: number
+  on: boolean
+  scheduled: boolean
+}
+
+export interface MusicSpeaker {
+  id: string
+  name: string
+  model: string
+  casting: boolean
+}
+
+/** The house radio as the dashboard last heard it. `at` is when, in ms. */
+export interface MusicState {
+  address: boolean
+  connected: boolean
+  error: string
+  at: number
+  playing?: boolean
+  paused?: boolean
+  crossfading?: boolean
+  track?: MusicTrack | null
+  volume?: number
+  upcoming?: { id: number | null; title: string; artist: string; why: string; from: string }[]
+  playlists?: MusicPlaylist[]
+  chosen?: number[]
+  speakers?: { enabled: boolean; items: MusicSpeaker[]; others: number } | null
+  swapInSec?: number
+}
+
 export interface Overview {
   serverTime: string
   blocks: {
+    music?: MusicState
     calendar?: CalendarBlock
     dklive?: DkLive
     news?: { items: NewsItem[]; feeds: NewsFeedState[] }

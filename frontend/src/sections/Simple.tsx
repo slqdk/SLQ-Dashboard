@@ -5,6 +5,7 @@ import { hrefOf, readRoute } from '../core/routes'
 import { useNow, usePoll } from '../core/usePoll'
 import type { CalendarEvent, F1Session, FamilyLogState, NewsFeedState, NewsItem, User } from '../core/types'
 import { CalendarDot, Dialog, SectionHead } from './common'
+import { MadplanDays } from './Madplan'
 
 // ---- Kalender ---------------------------------------------------------------
 
@@ -276,6 +277,13 @@ export function FamilyLog({ user, onAuthLost }: { user: User; onAuthLost: () => 
       {data?.address && !data.connected && <p className="empty">Din læsenøgle mangler.{user.role === 'admin' ? ' Lav den i FamilyLog under Settings → Accounts, og sæt den under Admin → Brugere.' : ' Bed administratoren om at sætte den.'}</p>}
       {data?.error && <p className="problem">{data.error}</p>}
       {problem && <p className="problem">{problem}</p>}
+      {data?.address && (
+        <section className="fl-madplan">
+          <h2>Madplan</h2>
+          <MadplanDays state={data} now={new Date()} full />
+          <p className="note">Familiens aftensmad de næste 7 dage, fra FamilyLog. Den rettes i FamilyLog.</p>
+        </section>
+      )}
       {month && (
         <section className="fl-month">
           <p className="fl-spent">{whole(month.spent)} kr</p>

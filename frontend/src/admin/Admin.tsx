@@ -14,6 +14,7 @@ interface Section {
   id: string
   title: string
   familyDefault: boolean
+  on: boolean
 }
 
 interface Setup {
@@ -23,7 +24,9 @@ interface Setup {
   version: string
 }
 
-export function Admin({ me, onAuthLost }: { me: User; onAuthLost: () => void }) {
+export function Admin({ me, onAuthLost, onSectionsChanged }: {
+  me: User; onAuthLost: () => void; onSectionsChanged: () => void
+}) {
   const [tab, setTab] = useState<'users' | 'setup' | 'log'>('users')
   return (
     <main className="page">
@@ -35,7 +38,7 @@ export function Admin({ me, onAuthLost }: { me: User; onAuthLost: () => void }) 
         </div>
       </SectionHead>
       {tab === 'users' && <Users me={me} onAuthLost={onAuthLost} />}
-      {tab === 'setup' && <SetupPage onAuthLost={onAuthLost} />}
+      {tab === 'setup' && <SetupPage onAuthLost={onAuthLost} onSectionsChanged={onSectionsChanged} />}
       {tab === 'log' && <LogPage onAuthLost={onAuthLost} />}
     </main>
   )
@@ -45,7 +48,9 @@ export function Admin({ me, onAuthLost }: { me: User; onAuthLost: () => void }) 
 
 function Users({ me, onAuthLost }: { me: User; onAuthLost: () => void }) {
   const users = usePoll<AdminUser[]>('/api/admin/users', 30, onAuthLost)
-  const sections = usePoll<Section[]>('/api/admin/sections', 0, onAuthLost)
+  const all = usePoll<Section[]>('/api/admin/sections', 0, onAuthLost)
+  // A section turned off in Opsætning is gone for everyone; what each person was given stays.
+  const sections = { data: all.data?.filter((s) => s.on) }
   const [adding, setAdding] = useState(false)
   const [editing, setEditing] = useState<AdminUser | null>(null)
   const [problem, setProblem] = useState('')
@@ -94,7 +99,7 @@ function Users({ me, onAuthLost }: { me: User; onAuthLost: () => void }) {
           </tbody>
         </table>
       </div>
-      <p className="note">Administratorer ser alle sektioner. En prik betyder, at brugeren er logget ind.</p>
+      <p className="note">Administratorer ser alle sektioner, der er slået til. En prik betyder, at brugeren er logget ind. Sektioner slås til og fra for alle under Opsætning.</p>
       <p><button className="primary" onClick={() => setAdding(true)}>Ny bruger</button></p>
 
       {adding && <NewUser onClose={() => setAdding(false)} onSaved={() => { setAdding(false); void users.reload() }} />}
@@ -356,8 +361,9 @@ function DeviceForm({ spec, device, onClose, onSaved }: {
   )
 }
 
-function SetupPage({ onAuthLost }: { onAuthLost: () => void }) {
+function SetupPage({ onAuthLost, onSectionsChanged }: { onAuthLost: () => void; onSectionsChanged: () => void }) {
   const { data, reload } = usePoll<Setup>('/api/admin/setup', 0, onAuthLost)
+  const sections = usePoll<Section[]>('/api/admin/sections', 0, onAuthLost)
   const [form, setForm] = useState<Record<string, unknown>>({})
   const [feeds, setFeeds] = useState<{ name: string; url: string }[]>([])
   const [message, setMessage] = useState('')
@@ -375,6 +381,8 @@ function SetupPage({ onAuthLost }: { onAuthLost: () => void }) {
   if (!data) return null
   const pins = data.settings.envPinned
   const change = (key: string, value: unknown) => setForm({ ...form, [key]: value })
+  const off = (form.sectionsOff as string[] | undefined) ?? []
+  const savedOff = ((data.settings.sectionsOff as string[] | undefined) ?? []).join()
   const status = (id: string) => {
     const s = data.status[id]
     return s ? <p className={s.ok ? 'status ok' : 'status'}><span className={`dot dot-${s.ok ? 'good' : 'slow'}`} aria-hidden="true" />{s.text}</p> : null
@@ -382,8 +390,8 @@ function SetupPage({ onAuthLost }: { onAuthLost: () => void }) {
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault()
-    const keys = ['publicUrl', 'timezone', 'homeName', 'homeLat', 'homeLon', 'googleClientId',
-      'dkliveLayers', 'priceArea', 'photoContact', 'familylogUrl', 'go2rtcUrl', 'nordnetMode']
+    const keys = ['publicUrl', 'timezone', 'homeName', 'homeLat', 'homeLon', 'googleClientId', 'sectionsOff',
+      'dkliveLayers', 'priceArea', 'photoContact', 'familylogUrl', 'musicUrl', 'go2rtcUrl', 'nordnetMode']
     const body: Record<string, unknown> = {}
     for (const key of keys) if (!pins[key]) body[key] = form[key]
     for (const key of ['googleClientSecret', 'youtubeApiKey', ...MAP_KEYS.map((k) => k.name)]) {
@@ -395,6 +403,10 @@ function SetupPage({ onAuthLost }: { onAuthLost: () => void }) {
       setProblem('')
       setMessage('Gemt.')
       await reload()
+      if (off.join() !== savedOff) {
+        await sections.reload()
+        onSectionsChanged()
+      }
     } catch (exc) {
       setMessage('')
       setProblem(exc instanceof Error ? exc.message : 'Kunne ikke gemme.')
@@ -414,6 +426,20 @@ function SetupPage({ onAuthLost }: { onAuthLost: () => void }) {
           <Field label="Længdegrad" name="homeLon" form={form} pins={pins} onChange={change} type="number" />
         </div>
         <p className="note">Hjemme bruges til vejret og til at vise, hvad der sker tæt på.</p>
+      </fieldset>
+
+      <fieldset>
+        <legend>Sektioner</legend>
+        <div className="toggles">
+          {sections.data?.map((s) => (
+            <label key={s.id} className="check">
+              <input type="checkbox" checked={!off.includes(s.id)}
+                onChange={(e) => change('sectionsOff', e.target.checked ? off.filter((x) => x !== s.id) : [...off, s.id])} />
+              {s.title}
+            </label>
+          ))}
+        </div>
+        <p className="note">En sektion, der er slået fra, forsvinder for alle, også administratorer, og den henter intet. Intet slettes, og hvem der har adgang, huskes til den slås til igen. Kalenderen og FamilyLog skriver stadig i LogMyLife, mens den er slået fra. Tryk Gem opsætning for at bruge valget.</p>
       </fieldset>
 
       <fieldset>
@@ -481,6 +507,13 @@ function SetupPage({ onAuthLost }: { onAuthLost: () => void }) {
       </fieldset>
 
       <fieldset>
+        <legend>Musik</legend>
+        {status('music')}
+        <Field label="Adresse til musikserveren" name="musicUrl" form={form} pins={pins} onChange={change} hint="Fx http://30.11.8.110:8765, Y2KMusicServer." />
+        <p className="note">Musikserveren har intet login, så dashboardet er porten: det sender kun afspil, pause, næste, lydstyrke, playlister og højttalere videre, og lyden til Lyt på denne enhed. Højttalere tillades i musikserverens admin under Cast. Husk at give familien Musik under Brugere.</p>
+      </fieldset>
+
+      <fieldset>
         <legend>Nyheder</legend>
         {status('news')}
         {feeds.map((f, i) => (
@@ -493,12 +526,14 @@ function SetupPage({ onAuthLost }: { onAuthLost: () => void }) {
         <button type="button" onClick={() => setFeeds([...feeds, { name: '', url: '' }])}>Tilføj kilde</button>
       </fieldset>
 
-      <fieldset>
-        <legend>SLQ DL</legend>
-        {status('latenight')}
-        <Secret label="YouTube API-nøgle, valgfri" name="youtubeApiKey" setup={data} value={String(form.youtubeApiKey ?? '')} onChange={change} />
-        <p className="note">Monologerne kommer fra YouTube. Uden nøgle bruges kanalernes RSS, som falder ud i perioder. Med en gratis nøgle fra samme Google Cloud-projekt som kalenderen (YouTube Data API v3) er det stabilt.</p>
-      </fieldset>
+      {!off.includes('latenight') && (
+        <fieldset>
+          <legend>SLQ DL</legend>
+          {status('latenight')}
+          <Secret label="YouTube API-nøgle, valgfri" name="youtubeApiKey" setup={data} value={String(form.youtubeApiKey ?? '')} onChange={change} />
+          <p className="note">Monologerne kommer fra YouTube. Uden nøgle bruges kanalernes RSS, som falder ud i perioder. Med en gratis nøgle fra samme Google Cloud-projekt som kalenderen (YouTube Data API v3) er det stabilt.</p>
+        </fieldset>
+      )}
 
       <fieldset>
         <legend>Formel 1</legend>

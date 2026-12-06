@@ -1,5 +1,6 @@
-/** The map of Denmark and northern Germany, behind everything on the overview. Panels lie on
- *  top of it, so Denmark, its buttons and its popups keep to the part they leave free. */
+/** The map of Denmark and northern Germany: the right half of the overview, to drag, zoom
+ *  and click. `free` is the part nothing lies on; Denmark, the map's buttons and its popups
+ *  keep to it. Since December 2026 that is all of the map's own half. */
 import { useEffect, useRef, type RefObject } from 'react'
 import maplibregl from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
@@ -161,6 +162,10 @@ export default function LiveMap({ layers, free }: { layers: string[]; free: RefO
     return () => {
       watcher.disconnect()
       live.dispose()
+      // A map given up while its style still loads, as when the theme changes or the page is
+      // left, cancels the load. Nobody listens to the style by then, so MapLibre would print
+      // the cancel as an error: nothing went wrong.
+      map.style?.on('error', () => undefined)
       map.remove()
     }
   }, [wanted, free])

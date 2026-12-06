@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Stand-ins for everything the dashboard reads, for development and the
-browser check: the live sources behind the map, Jolpica, RSS, Google, go2rtc and Yahoo
-Finance. Everything it serves is made up. Standard library only. The printers have
-their own stand-in, tools/mock_printer.py.
+browser check: the live sources behind the map, Jolpica, RSS, Google, go2rtc, Yahoo
+Finance, FamilyLog and the music server. Everything it serves is made up. Standard
+library only. The printers have their own stand-in, tools/mock_printer.py.
 
     python3 tools/mock_upstreams.py 9100
 
@@ -17,6 +17,9 @@ Then start the backend with (see tools/dev.sh):
     APP_GO2RTC_URL=http://127.0.0.1:9100/go2rtc
     APP_YAHOO_SEARCH_URL=http://127.0.0.1:9100/yahoo/search
     APP_YAHOO_CHART_URL=http://127.0.0.1:9100/yahoo/chart
+
+and in Admin → Opsætning the addresses http://127.0.0.1:9100/familylog (any read key
+that starts with flk_) and http://127.0.0.1:9100/music.
 """
 from __future__ import annotations
 
@@ -73,6 +76,120 @@ def yahoo_chart(symbol: str) -> dict:
     return {"chart": {"result": [{"meta": {"currency": listing[1], "gmtoffset": 3600},
                                   "timestamp": [int(d.timestamp()) for d in days],
                                   "indicators": {"quote": [{"close": closes}]}}]}}
+
+
+# ---- FamilyLog: what the dashboard reads with a read key ---------------------------
+
+DINNERS = {0: ("Lasagne", 45, "Pasta"), 1: ("Fiskefrikadeller", 30, "Fisk"), 3: ("Boller i karry", 40, "Kød"),
+           4: ("Pizza", 60, "Bagt"), 6: ("Suppe med brød", 35, "Suppe")}
+
+
+def madplan_week(start: str) -> dict:
+    """The week around `start`, Monday to Sunday, as FamilyLog 0.7.1 sends it. The
+    dinners follow the weekday; a Wednesday has only a note, a Saturday nothing."""
+    first = datetime.strptime(start, "%Y-%m-%d").date()
+    monday = first - timedelta(days=first.weekday())
+    days = []
+    for i in range(7):
+        dinner = DINNERS.get(i)
+        days.append({"day": (monday + timedelta(days=i)).isoformat(), "weekday": i, "by": "Mor" if dinner else None,
+                     "dish": {"id": i + 1, "name": dinner[0], "minutes": dinner[1], "category": dinner[2]} if dinner else None,
+                     "text": "Rester fra i går" if i == 2 else "", "note": "Mormor kommer" if i == 4 else ""})
+    return {"start": monday.isoformat(), "end": (monday + timedelta(days=6)).isoformat(),
+            "today": now().astimezone(CPH).date().isoformat(), "days": days, "persons": 4, "frida": False}
+
+
+def familylog(path: str, query: dict) -> tuple[object, int]:
+    if path == "/api/read/me":
+        return {"id": 1, "username": "soren", "name": "Søren"}, 200
+    if path == "/api/okonomi/state":
+        return {"access": True}, 200
+    if path == "/api/okonomi/overview":
+        return {"spent": 4321.5, "income": 0, "count": 12, "categories": [
+            {"name": "Dagligvarer", "spent": 2100.0}, {"name": "Transport", "spent": 900.0}]}, 200
+    if path == "/api/fm/me/reviews":
+        return [], 200
+    if path == "/api/dagbog/person":
+        return {"entries": [], "more": False}, 200
+    if path == "/api/madplan/week":
+        return madplan_week(query.get("start", [now().astimezone(CPH).date().isoformat()])[0]), 200
+    return {"error": "not found"}, 404
+
+
+# ---- Y2KMusicServer: the house radio --------------------------------------------------
+
+SONGS = [(101, "Eksempelsang", "Eksempelbandet", 214.0), (102, "En anden sang", "Nogen", 187.0),
+         (103, "Den tredje", "Andre", 201.0), (104, "Ønsket af Mor", "Hvem som helst", 176.0)]
+MUSIC_LISTS = [(1, "Morgenradio", 40), (2, "Fest", 120), (3, "Rolig aften", 64)]
+SPEAKERS = [("stue-1", "Stue", "Nest Audio", True), ("kokken-1", "Køkken", "Nest Mini", True),
+            ("naboen-1", "Naboens", "Chromecast", False)]
+RADIO = {"started": time.time(), "playing": True, "paused": False, "trim": 80, "selected": [], "casting": set()}
+SILENCE = b"\xff\xfb\x90\x64" + bytes(413)        # one MPEG-1 Layer III frame of silence: 26 ms
+
+
+def radio_now() -> tuple[int, float]:
+    """Which song plays, and how far into it: the list over and over from the start."""
+    total = sum(song[3] for song in SONGS)
+    at = (time.time() - RADIO["started"]) % total
+    for index, song in enumerate(SONGS):
+        if at < song[3]:
+            return index, at
+        at -= song[3]
+    return 0, 0.0
+
+
+def music_state() -> dict:
+    index, at = radio_now()
+    song = SONGS[index]
+    scheduled = {1}
+    feed = set(RADIO["selected"]) or scheduled
+    upcoming = [SONGS[(index + i) % len(SONGS)] for i in (1, 2, 3)]
+    return {
+        "playing": RADIO["playing"], "trackId": song[0], "title": song[1], "artist": song[2], "positionSec": round(at, 1),
+        "durationSec": song[3], "crossfading": False, "duckGain": 1.0, "ducked": False, "fadePaused": RADIO["paused"],
+        "duckLevelPercent": 30, "trimPercent": RADIO["trim"], "fadeSeconds": 3.0,
+        "upcoming": [{"id": n, "trackId": s[0], "title": s[1], "artist": s[2], "durationSec": s[3],
+                      "source": 2 if s[0] == 104 else 1 if RADIO["selected"] else 0, "addedBy": "Mor" if s[0] == 104 else None}
+                     for n, s in enumerate(upcoming)],
+        "playlists": [{"id": i, "name": name, "feed": i in feed, "scheduledNow": i in scheduled, "trackCount": count}
+                      for i, name, count in MUSIC_LISTS],
+    }
+
+
+def cast_devices() -> list:
+    return [{"id": i, "name": name, "model": model, "host": "192.0.2.50", "port": 8009, "allowed": allowed,
+             "guestAllowed": False, "online": True, "casting": i in RADIO["casting"]} for i, name, model, allowed in SPEAKERS]
+
+
+def music_post(path: str, body: dict) -> tuple[object, int]:
+    if path == "/api/dj/selection":
+        RADIO["selected"] = [i for i in body.get("playlistIds") or [] if isinstance(i, int)]
+        return {"selected": RADIO["selected"], "swapInSec": 5}, 200
+    if path == "/api/dj/play":
+        RADIO["playing"] = True
+        return {"state": "Playing"}, 200
+    if path == "/api/dj/fade-pause":
+        RADIO["paused"] = bool(body.get("on"))
+        return {"fadePaused": RADIO["paused"]}, 200
+    if path == "/api/dj/next":
+        index, at = radio_now()
+        RADIO["started"] -= SONGS[index][3] - at
+        return {"ok": True}, 200
+    if path == "/api/dj/trim":
+        RADIO["trim"] = int(body.get("percent") or 100)
+        return {"trimPercent": RADIO["trim"]}, 200
+    if path == "/api/admin/cast/discover":
+        return {"devices": cast_devices()}, 200
+    if path.startswith("/api/admin/cast/"):
+        speaker, _, action = path.removeprefix("/api/admin/cast/").partition("/")
+        known = {i: allowed for i, _n, _m, allowed in SPEAKERS}
+        if speaker not in known:
+            return {"error": "Unknown speaker."}, 404
+        if not known[speaker]:
+            return {"ok": False, "error": f"Speaker '{speaker}' is not allowed to be used."}, 422
+        (RADIO["casting"].add if action == "play" else RADIO["casting"].discard)(speaker)
+        return {"ok": True, "message": "ok", "devices": cast_devices()}, 200
+    return {"error": "not found"}, 404
 
 
 # ---- the live sources, each in its own shape --------------------------------------
@@ -446,12 +563,43 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             return
 
+    def _broadcast(self) -> None:
+        """The radio as a live MP3 stream, silence in real time, until the listener goes."""
+        self.send_response(200)
+        self.send_header("Content-Type", "audio/mpeg")
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        try:
+            while True:
+                self.wfile.write(SILENCE * 38)
+                self.wfile.flush()
+                time.sleep(1)
+        except OSError:
+            return
+
     def do_GET(self):  # noqa: N802
         url = urlparse(self.path)
         path, query = url.path, parse_qs(url.query)
         host, _, rest = path.lstrip("/").partition("/")
         if host in LIVE_HOSTS:
             return self._live(host, rest, query)
+        if path.startswith("/familylog/"):
+            if not (self.headers.get("Authorization") or "").startswith("Bearer flk_"):
+                return self._json({"error": "unauthorised"}, 401)
+            return self._json(*familylog(path.removeprefix("/familylog"), query))
+        if path == "/music/api/dj/state":
+            return self._json(music_state())
+        if path == "/music/api/playlists":
+            return self._json({"playlists": [], "selected": RADIO["selected"]})
+        if path == "/music/api/admin/cast/status":
+            return self._json({"enabled": True, "showOnListener": False, "volume": 0.5, "streamUrl": "http://192.0.2.10:8765/stream",
+                               "streamUrlOverride": None, "detectedIp": "192.0.2.10", "devices": cast_devices()})
+        if path == "/music/api/albumart":
+            if query.get("trackId") == ["101"]:
+                return self._send(CAMERA_PICTURE, "image/jpeg")
+            return self._json({"error": "no art"}, 404)
+        if path == "/music/stream":
+            return self._broadcast()
         if path.startswith("/rainviewer/"):
             self.send_response(200)
             self.send_header("Content-Type", "image/png")
@@ -519,6 +667,11 @@ class Handler(BaseHTTPRequestHandler):
         return self._json({"error": "config file disabled"}, 400)
 
     def do_POST(self):  # noqa: N802
+        path = urlparse(self.path).path
+        if path.startswith("/music/"):
+            size = int(self.headers.get("Content-Length") or 0)
+            body = json.loads(self.rfile.read(size) or b"{}") if size else {}
+            return self._json(*music_post(path.removeprefix("/music"), body if isinstance(body, dict) else {}))
         if urlparse(self.path).path.startswith("/overpass"):
             return self._json({"elements": [{"lat": 56.04, "lon": 9.93, "tags": {"name": "Eksempelby Brandstation"}}]})
         if urlparse(self.path).path == "/google/token":

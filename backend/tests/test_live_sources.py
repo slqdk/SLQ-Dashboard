@@ -413,17 +413,21 @@ def test_niord_tries_the_next_host(client, answering):
     assert niord._host == niord.HOSTS[1]
 
 
+# A price is kept for three days, so the one in this test is from today, not a date.
+QUARTER = datetime.now(timezone.utc).replace(minute=15, second=0, microsecond=0, tzinfo=None).isoformat()
+
+
 def test_power_uses_utc_and_the_area_from_admin(client, answering):
     from app.sections.dklive import energy
     client.put("/api/admin/setup", json={"priceArea": "DK2", "dkliveLayers": ["energy"]})
     fake = answering({"PowerSystemRightNow": {"records": [{"Minutes1UTC": "2026-11-06T10:00:00", "OffshoreWindPower": 100.0, "onshorewindpower": 50.0, "SolarPower": 5.0,
                                                            "ProductionGe100MW": 300.0, "ProductionLt100MW": 200.0, "CO2Emission": 90.0, "Exchange_Sum": -10.0, "Exchange_DK1_DE": -410.5}]},
-                      "DayAheadPrices": {"records": [{"TimeUTC": "2026-11-06T10:15:00", "TimeDK": "2026-11-06T11:15:00", "DayAheadPriceDKK": 1234.5678}]}})
+                      "DayAheadPrices": {"records": [{"TimeUTC": QUARTER, "TimeDK": "ignored", "DayAheadPriceDKK": 1234.5678}]}})
     energy.now_job()
     energy.price_job()
     data = energy.get()
     assert data["area"] == "DK2" and data["now"]["wind"] == 150.0 and data["now"]["exchanges"] == {"Exchange_DK1_DE": -410.5}
-    assert data["prices"] == [{"time": source_ms("2026-11-06T10:15:00"), "dkk": 1.235}]
+    assert data["prices"] == [{"time": source_ms(QUARTER), "dkk": 1.235}]
     assert '"DK2"' in fake.asked[1][1]["filter"]
 
 
