@@ -154,12 +154,17 @@ It tries again three times when the stream breaks. Pausing a live stream would g
 downloading it, so turning it off empties the source.
 
 The server's MP3 comes from NAudio.Lame, whose LAME is Windows only. On Linux, as Søren's
-server runs, `/stream?format=mp3` answers 200 and then sends nothing (0.10.5, from reading
-its code). So the dashboard waits six seconds for the first bytes, then takes `/stream`,
-the WAV the speakers get, about 1.4 Mbit/s, and stays with WAV for an hour before it tries
-MP3 again, saying so once in the log. When a browser still hears nothing, it asks
-`/stream/check`, which tries the broadcast itself: if the bytes reach the dashboard, what
-stands between the dashboard and the browser holds them back, and the page says that.
+server runs, `/stream?format=mp3` sends nothing at all, not even its headers: the server
+writes them with the first bytes, which never come. His own log showed it, each request
+ending after the dashboard's 30 seconds (0.10.6; 0.10.5 waited for a status and gave up
+with "ReadTimeout"). So the dashboard gives the MP3 six seconds for headers and first bytes
+together, then takes `/stream`, the WAV the speakers get, about 1.4 Mbit/s, and says so once
+in the log. After that a listener gets the WAV at once. An hour on, the MP3 is asked for
+again beside a WAV broadcast, in the background, so nobody waits for it, and the next
+listener gets MP3 if it came. The first listener after a restart waits the six seconds
+once. When a browser still hears nothing, it asks `/stream/check`, which tries the broadcast
+itself: if the bytes reach the dashboard, what stands between the dashboard and the browser
+holds them back, and the page says that.
 
 **Songs and YouTube (0.10.0).** The search is the server's own `/api/search`: every word must
 match title, artist or album, and when none does the server loosens the words and says which

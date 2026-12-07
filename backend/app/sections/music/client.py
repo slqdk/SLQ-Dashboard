@@ -21,8 +21,8 @@ What is used, all of it from the server's own phone page (/DJAdmin) and cast pan
 * GET  /stream?format=mp3       the broadcast, for "Lyt på denne enhed": passed through
                                 behind the dashboard's login, so a phone outside the
                                 house hears it too. A server on Linux sends no MP3 (its
-                                LAME is Windows only): then GET /stream, the WAV the
-                                speakers get
+                                LAME is Windows only), not even its headers: then GET
+                                /stream, the WAV the speakers get
 * GET  /api/search              the library: words, or a playlist's songs in its order
 * POST /api/dj/queue/{trackId}  a song next, before the schedule's next one
 * POST /api/admin/playback/cue-b and /crossfade, or /load and /play: a song now, the
@@ -55,8 +55,9 @@ TIMEOUT = 5.0
 CAST_TIMEOUT = 25.0             # starting a speaker connects to it and launches a player
 FRESH_SECONDS = 2.5             # a page asking within this gets what is already here
 STREAM_STALL = 30.0             # seconds without a byte: the broadcast has stopped
-FIRST_SOUND = 6.0               # seconds the broadcast may take to start before the WAV is tried
-MP3_AGAIN = 3600.0              # after an MP3 broadcast that never came, WAV for an hour
+FIRST_SOUND = 6.0               # seconds the broadcast may take to start, headers and all
+MP3_AGAIN = 3600.0              # after an MP3 broadcast that never came: asked again an hour later,
+                                # beside a WAV broadcast, so nobody waits for it
 MAX_ART_BYTES = 5_000_000
 ART_SIZES = (96, 128, 256)      # the page asks for one: a song's line, the bar and the head, larger
 ART_KEEP = 800                  # small pictures kept in memory, a few kB each
@@ -99,7 +100,8 @@ class Unavailable(RuntimeError):
 _lock = threading.Lock()
 _cache: dict = {"at": 0.0, "state": None, "error": ""}
 _failing = False
-_mp3_failed = 0.0               # when the server last sent no MP3
+_mp3_failed = 0.0               # when the server last sent no MP3, or was asked again; 0: it does
+_mp3_asking = threading.Lock()  # one question at a time whether it sends MP3 again
 
 
 def reset() -> None:
@@ -319,27 +321,75 @@ def speaker(speaker_id: str, on: bool) -> dict:
 
 
 async def _tune_in(url: str, mp3: bool):
-    """The broadcast in one format, once its first bytes are here; None when none came.
-    The server answers 200 at once whatever it has to send, so only the bytes tell."""
+    """The broadcast in one format once its first bytes are here; None when none came within
+    FIRST_SOUND. The server writes its headers with the first bytes, so a format it cannot
+    make, MP3 on Linux, leaves the request with no answer at all, not even a status."""
     http = httpx.AsyncClient(timeout=httpx.Timeout(TIMEOUT, read=STREAM_STALL))
     request = http.build_request("GET", f"{url}/stream", params={"format": "mp3"} if mp3 else None)
+
+    async def first_bytes():
+        try:
+            upstream = await http.send(request, stream=True)
+        except httpx.HTTPError as exc:          # within FIRST_SOUND: the server is not there
+            raise Unavailable(f"Musikserveren svarer ikke ({type(exc).__name__}).") from None
+        if upstream.status_code != 200:
+            await upstream.aclose()
+            raise Unavailable(f"Musikserveren svarede {upstream.status_code} på udsendelsen.")
+        chunks = upstream.aiter_raw()
+        try:
+            return upstream, chunks, await chunks.__anext__()
+        except (StopAsyncIteration, httpx.HTTPError):
+            await upstream.aclose()
+            return None
+        except asyncio.CancelledError:
+            await upstream.aclose()
+            raise
+
     try:
-        upstream = await http.send(request, stream=True)
-    except httpx.HTTPError as exc:
+        tuned = await asyncio.wait_for(first_bytes(), FIRST_SOUND)
+    except asyncio.TimeoutError:
+        tuned = None
+    except BaseException:
         await http.aclose()
-        raise Unavailable(f"Musikserveren svarer ikke ({type(exc).__name__}).") from None
-    if upstream.status_code != 200:
-        await upstream.aclose()
-        await http.aclose()
-        raise Unavailable(f"Musikserveren svarede {upstream.status_code} på udsendelsen.")
-    chunks = upstream.aiter_raw()
-    try:
-        first = await asyncio.wait_for(chunks.__anext__(), FIRST_SOUND)
-    except (asyncio.TimeoutError, StopAsyncIteration, httpx.HTTPError):
-        await upstream.aclose()
+        raise
+    if tuned is None:
         await http.aclose()
         return None
-    return http, upstream, chunks, first
+    return (http, *tuned)
+
+
+async def _sends_mp3(url: str) -> bool:
+    tuned = await _tune_in(url, mp3=True)
+    if tuned is None:
+        return False
+    http, upstream, _chunks, _first = tuned
+    await upstream.aclose()
+    await http.aclose()
+    return True
+
+
+def _mp3_again(url: str) -> None:
+    global _mp3_failed
+    try:
+        if asyncio.run(_sends_mp3(url)):
+            _mp3_failed = 0.0
+    except Unavailable:
+        pass
+    finally:
+        _mp3_asking.release()
+
+
+def _ask_for_mp3(url: str) -> None:
+    """Asks, beside a WAV broadcast, whether the server sends MP3 again (an update may have
+    given it an encoder), so the person listening never waits for the answer."""
+    global _mp3_failed
+    if not _mp3_asking.acquire(blocking=False):
+        return
+    _mp3_failed = time.time()                   # asked again in an hour, whatever it answers
+    try:
+        threading.Thread(target=_mp3_again, args=(url,), name="music-mp3", daemon=True).start()
+    except RuntimeError:
+        _mp3_asking.release()
 
 
 async def stream() -> tuple[AsyncIterator[bytes], str]:
@@ -351,7 +401,7 @@ async def stream() -> tuple[AsyncIterator[bytes], str]:
     if not url:
         raise Unavailable("Adressen til musikserveren mangler.")
     tuned, kind = None, "audio/mpeg"
-    if time.time() - _mp3_failed > MP3_AGAIN:
+    if not _mp3_failed:
         tuned = await _tune_in(url, mp3=True)
         if tuned is None:
             _mp3_failed = time.time()
@@ -361,6 +411,8 @@ async def stream() -> tuple[AsyncIterator[bytes], str]:
         tuned, kind = await _tune_in(url, mp3=False), "audio/wav"
         if tuned is None:
             raise Unavailable("Musikserveren sender ingen lyd lige nu, hverken MP3 eller WAV.")
+        if time.time() - _mp3_failed > MP3_AGAIN:
+            _ask_for_mp3(url)
     http, upstream, chunks, first = tuned
 
     async def body() -> AsyncIterator[bytes]:

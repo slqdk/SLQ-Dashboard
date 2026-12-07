@@ -680,17 +680,21 @@ class Handler(BaseHTTPRequestHandler):
 
     def _broadcast(self, mp3: bool) -> None:
         """The radio live, silence in real time, until the listener goes: MP3, or the WAV
-        the speakers get. Like the real server it answers 200 at once, and with its MP3
-        switched off it then sends nothing at all."""
+        the speakers get. Like the real server it writes its headers with the first bytes,
+        so with its MP3 switched off (a server on Linux) nothing comes, not even a status."""
+        if mp3 and not RADIO["mp3"]:
+            try:
+                while not self._gone(1.0):
+                    pass
+            except OSError:
+                pass
+            self.close_connection = True
+            return
         self.send_response(200)
         self.send_header("Content-Type", "audio/mpeg" if mp3 else "audio/wav")
         self.send_header("Cache-Control", "no-cache")
         self.end_headers()
         try:
-            if mp3 and not RADIO["mp3"]:
-                while not self._gone(1.0):
-                    pass
-                return
             if not mp3:
                 self.wfile.write(WAV_HEAD)
             while True:
