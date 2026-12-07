@@ -20,11 +20,24 @@ What is used, all of it from the server's own phone page (/DJAdmin) and cast pan
 * GET  /stream?format=mp3       the broadcast, for "Lyt på denne enhed": passed through
                                 behind the dashboard's login, so a phone outside the
                                 house hears it too
+* GET  /api/search              the library: words, or a playlist's songs in its order
+* POST /api/dj/queue/{trackId}  a song next, before the schedule's next one
+* POST /api/admin/playback/cue-b and /crossfade, or /load and /play: a song now, the
+                                way the server's own admin does "Play now"
+* GET  /api/admin/integrations/youtube/search, POST .../youtube/fetch and
+  .../youtube/downloads, GET .../youtube/downloads: YouTube Music, when the server
+                                has it switched on. Fetch puts a song in its cache to play
+                                now; a download puts it in its library for good
+
+From the browser only these reach an address: a speaker id the server listed, a track
+id (a number), a playlist id the server listed, an 11-character YouTube id, and search
+words, which go as a query parameter.
 """
 from __future__ import annotations
 
 import threading
 import time
+import re
 from typing import AsyncIterator
 from urllib.parse import quote
 
@@ -40,6 +53,14 @@ STREAM_STALL = 30.0             # seconds without a byte: the broadcast has stop
 MAX_ART_BYTES = 5_000_000
 ART_TYPES = {"image/jpeg", "image/jpg", "image/png", "image/gif", "image/webp", "image/bmp"}   # no SVG: it can carry script
 MAX_PLAYLISTS = 50
+SEARCH_TAKE = 40                # songs per search; more means more words
+PLAYLIST_TAKE = 500             # a playlist's songs, to scroll through
+MAX_WORDS = 120                 # characters in a search
+YOUTUBE_LIMIT = 8
+YOUTUBE_SEARCH_TIMEOUT = 45.0   # the server asks yt-dlp, which takes seconds
+YOUTUBE_FETCH_TIMEOUT = 200.0   # the server gives yt-dlp three minutes for a song
+KEEP_SECONDS = 6 * 3600         # how long a YouTube song asked for here is followed
+VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
 # PlaylistSource on the server, sent as its number: Auto, Manual, Request, Schedule.
 WHY = {1: "valgt", 2: "ønske"}
 # Who added a song is a name on a wish, and otherwise the kind of source by its name.
@@ -53,6 +74,11 @@ REFUSALS = (
     ("is not allowed to be used", "Højttaleren er ikke tilladt i musikserveren."),
     ("was not reachable", "Højttaleren svarer ikke lige nu."),
     ("Unknown speaker", "Musikserveren kender ikke højttaleren. Søg efter højttalere."),
+    ("YouTube integration is off", "YouTube er slået fra i musikserveren. Det slås til i dens Settings under Integrations."),
+    ("track not found", "Sangen findes ikke længere i musikserverens bibliotek."),
+    ("NotFound", "Sangen findes ikke længere i musikserverens bibliotek."),
+    ("file not found on disk", "Sangens fil mangler på musikserveren."),
+    ("nothing playing to mix from", "Der spiller intet at fade fra."),
 )
 
 
@@ -69,6 +95,8 @@ def reset() -> None:
     global _failing
     _cache.update(at=0.0, state=None, error="")
     _failing = False
+    _fetches.clear()
+    _asked.clear()
 
 
 def base() -> str:
@@ -88,12 +116,13 @@ def _refusal(r: httpx.Response) -> str:
     return f"Musikserveren svarede {r.status_code}."
 
 
-def _call(method: str, path: str, *, body: dict | None = None, timeout: float = TIMEOUT) -> httpx.Response:
+def _call(method: str, path: str, *, body: dict | None = None, params: dict | None = None,
+          timeout: float = TIMEOUT) -> httpx.Response:
     url = base()
     if not url:
         raise Unavailable("Adressen til musikserveren mangler.")
     try:
-        return httpx.request(method, url + path, json=body, timeout=timeout)
+        return httpx.request(method, url + path, json=body, params=params, timeout=timeout)
     except httpx.HTTPError as exc:
         raise Unavailable(f"Musikserveren svarer ikke ({type(exc).__name__}).") from None
 
@@ -310,6 +339,185 @@ async def stream() -> AsyncIterator[bytes]:
             await http.aclose()
 
     return body()
+
+
+# ---- songs: search, a playlist's songs, now or next ------------------------------
+
+def _words(q: str) -> str:
+    return " ".join("".join(c for c in str(q or "") if c.isprintable()).split())[:MAX_WORDS]
+
+
+def _track_id(value) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 < value < 2**31:
+        raise ValueError("Ukendt sang.")
+    return value
+
+
+def _songs(rows) -> list[dict]:
+    return [{"id": t["id"], "title": str(t.get("title") or ""), "artist": str(t.get("artist") or ""),
+             "album": str(t.get("album") or ""), "duration": float(t.get("durationSec") or 0)}
+            for t in rows or [] if isinstance(t, dict) and isinstance(t.get("id"), int)]
+
+
+def search(q: str) -> dict:
+    """Every song in the server's library that matches all the words. When none does,
+    the server loosens the words and says which it used (`loose`)."""
+    words = _words(q)
+    if len(words) < 2:
+        return {"query": words, "items": [], "total": 0, "loose": ""}
+    data = _json("GET", "/api/search", params={"q": words, "take": SEARCH_TAKE})
+    items = _songs(data.get("items"))
+    return {"query": words, "items": items, "total": int(data.get("total") or len(items)),
+            "loose": str(data.get("fallbackQuery") or "")}
+
+
+def playlist_songs(playlist_id: int) -> dict:
+    """A playlist's songs in its own order, to scroll through and pick from."""
+    state = current()
+    known = {p["id"]: p["name"] for p in state.get("playlists") or []}
+    if not state.get("connected"):
+        raise Unavailable(state.get("error") or "Musikserveren svarer ikke.")
+    if playlist_id not in known:
+        raise ValueError("Ukendt playliste.")
+    data = _json("GET", "/api/search", params={"playlist": playlist_id, "take": PLAYLIST_TAKE})
+    return {"id": playlist_id, "name": known[playlist_id], "items": _songs(data.get("items"))}
+
+
+def play_track(track_id: int) -> dict:
+    """This song now, as the server's own admin does it: crossfade into it while the
+    music plays, or load it and start when nothing does."""
+    tid = _track_id(track_id)
+    state = _fresh()
+    if state["paused"]:
+        _json("POST", "/api/dj/fade-pause", body={"on": False})
+        state = _fresh()
+    if state["playing"] and state["track"] and not state["crossfading"]:
+        _json("POST", "/api/admin/playback/cue-b", params={"trackId": tid})
+        _json("POST", "/api/admin/playback/crossfade")
+    else:
+        _json("POST", "/api/admin/playback/load", params={"trackId": tid})
+        _json("POST", "/api/admin/playback/play")
+    return refresh()
+
+
+def queue_track(track_id: int) -> dict:
+    """This song next: before the schedule's next one, after the song playing now."""
+    _json("POST", f"/api/dj/queue/{_track_id(track_id)}")
+    return refresh()
+
+
+# ---- YouTube Music, when the server has it switched on ---------------------------
+
+_tube_lock = threading.Lock()
+_fetches: dict[str, dict] = {}          # video id -> {"state": henter|spiller|fejl, "message", "at"}
+_asked: dict[str, float] = {}           # video ids downloaded from here -> when
+
+
+def _video_id(value) -> str:
+    vid = str(value or "")
+    if not VIDEO_ID.fullmatch(vid):
+        raise ValueError("Ukendt YouTube-sang.")
+    return vid
+
+
+def _forget_old(now: float) -> None:
+    for vid in [v for v, f in _fetches.items() if now - f["at"] > KEEP_SECONDS]:
+        _fetches.pop(vid, None)
+    for vid in [v for v, at in _asked.items() if now - at > KEEP_SECONDS]:
+        _asked.pop(vid, None)
+
+
+def youtube_search(q: str) -> dict:
+    """YouTube Music for what the library does not have. Only what the server found:
+    the id, the title, the artist and the length."""
+    words = _words(q)
+    if len(words) < 2:
+        return {"query": words, "items": []}
+    r = _call("GET", "/api/admin/integrations/youtube/search", params={"q": words, "limit": YOUTUBE_LIMIT},
+              timeout=YOUTUBE_SEARCH_TIMEOUT)
+    if r.status_code >= 400:
+        raise Unavailable(_refusal(r))
+    try:
+        found = r.json()
+    except ValueError:
+        raise Unavailable("Det svar ligner ikke musikserverens. Er adressen den rigtige?") from None
+    items = [{"id": i["id"], "title": str(i.get("title") or ""), "artist": str(i.get("artist") or ""),
+              "duration": float(i.get("durationSec") or 0)}
+             for i in found if isinstance(i, dict) and VIDEO_ID.fullmatch(str(i.get("id") or ""))] \
+        if isinstance(found, list) else []
+    return {"query": words, "items": items}
+
+
+def _fetch_and_play(vid: str) -> None:
+    def said(state: str, message: str = "") -> None:
+        with _tube_lock:
+            _fetches[vid] = {"state": state, "message": message, "at": time.time()}
+
+    try:
+        r = _call("POST", "/api/admin/integrations/youtube/fetch", body={"videoId": vid},
+                  timeout=YOUTUBE_FETCH_TIMEOUT)
+        try:
+            got = r.json() if r.content else {}
+        except ValueError:
+            got = {}
+        track = got.get("trackId") if isinstance(got, dict) else None
+        if r.status_code == 403:
+            return said("fejl", _refusal(r))
+        if r.status_code >= 400 or not isinstance(got, dict) or not got.get("ok") or not isinstance(track, int):
+            logs.record_problem("music", "YouTube: musikserveren kunne ikke hente en sang.")
+            return said("fejl", "Musikserveren kunne ikke hente sangen fra YouTube. Dens log siger hvorfor.")
+        said("spiller")
+        play_track(track)
+    except Unavailable as exc:
+        said("fejl", str(exc))
+    except Exception as exc:                   # a thread must say what happened, never die silently
+        logs.record_exception(exc, "music: YouTube")
+        said("fejl", "Det lykkedes ikke.")
+
+
+def youtube_play(video_id: str) -> dict:
+    """Fetch the song into the server's cache and play it now. That takes a while, so
+    it runs on its own, and the page follows it in youtube_jobs()."""
+    vid = _video_id(video_id)
+    if not base():
+        raise Unavailable("Adressen til musikserveren mangler.")
+    with _tube_lock:
+        if any(f["state"] == "henter" for f in _fetches.values()):
+            raise ValueError("Musikserveren henter allerede en sang. Vent på den.")
+        _fetches[vid] = {"state": "henter", "message": "", "at": time.time()}
+    threading.Thread(target=_fetch_and_play, args=(vid,), name="music-youtube", daemon=True).start()
+    return youtube_jobs()
+
+
+def youtube_download(video_id: str) -> dict:
+    """The song into the server's library for good, by its own download queue."""
+    vid = _video_id(video_id)
+    _json("POST", "/api/admin/integrations/youtube/downloads",
+          body={"urls": f"https://www.youtube.com/watch?v={vid}"}, timeout=TIMEOUT * 3)
+    with _tube_lock:
+        _asked[vid] = time.time()
+    return youtube_jobs()
+
+
+def youtube_jobs() -> dict:
+    """How the YouTube songs asked for here are getting on."""
+    now = time.time()
+    with _tube_lock:
+        _forget_old(now)
+        fetches = [{"id": vid, "state": f["state"], "message": f["message"]} for vid, f in _fetches.items()]
+        asked = set(_asked)
+    downloads = []
+    if asked:
+        try:
+            data = _json("GET", "/api/admin/integrations/youtube/downloads")
+        except Unavailable:
+            data = {}
+        for j in data.get("jobs") or []:
+            if isinstance(j, dict) and j.get("videoId") in asked:
+                downloads.append({"id": j["videoId"], "title": str(j.get("title") or ""),
+                                  "state": str(j.get("state") or ""), "percent": float(j.get("percent") or 0),
+                                  "track": j.get("trackId") if isinstance(j.get("trackId"), int) else None})
+    return {"fetches": fetches, "downloads": downloads}
 
 
 def art(track_id: int) -> tuple[bytes, str] | None:

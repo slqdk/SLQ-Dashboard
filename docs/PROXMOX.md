@@ -84,8 +84,10 @@ til, at alle med FamilyLog ser den.
 
 Sæt adressen til musikserveren under **Admin → Opsætning → Musik**, fx
 `http://30.11.8.110:8765`. Musikserveren har intet login, så den skal ikke ud på nettet:
-dashboardet sender kun afspil, pause, næste, lydstyrke, playlister og højttalere videre,
-og lyden til **Lyt på denne enhed** går gennem dashboardets login. Højttalere vælges i
+dashboardet sender kun afspil, pause, næste, lydstyrke, playlister, sange, søgning og
+højttalere videre, og lyden til **Lyt på denne enhed** går gennem dashboardets login.
+YouTube Music bruger musikserverens egen YouTube-funktion: den slås til i musikserverens
+Settings under **Integrations**, hvor dens test også viser, om yt-dlp virker. Højttalere vælges i
 musikserverens egen admin under **Cast**: kun dem, der er tilladt dér, kan tændes fra
 dashboardet. Familien får Musik som standard, når de oprettes; giv det til dem, der
 allerede findes, under **Admin → Brugere**.

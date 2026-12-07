@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { MusicState } from '../core/types'
-import { heardOn, minutes, playingFrom, position } from './Music'
+import type { MusicFound, MusicState, MusicTubeJobs } from '../core/types'
+import { exact, heardOn, minutes, playingFrom, position, tubeState } from './Music'
 
 const AT = Date.UTC(2026, 11, 6, 20, 0, 0)
 
@@ -62,5 +62,38 @@ describe('heardOn', () => {
     expect(heardOn(radio(), true)).toBe('Spiller på Stue, denne enhed')
     expect(heardOn(radio({ speakers: null }), true)).toBe('Spiller på denne enhed')
     expect(heardOn(null, false)).toBe('')
+  })
+})
+
+describe('exact', () => {
+  const found = (extra: Partial<MusicFound>): MusicFound => ({ query: 'x', items: [], total: 0, loose: '', ...extra })
+  const song = { id: 1, title: 'Sang', artist: 'A', album: '', duration: 1 }
+  it('is a library answer to the words themselves', () => {
+    expect(exact(found({ items: [song], total: 1 }))).toBe(true)
+  })
+  it('is not when nothing came back, or the server loosened the words', () => {
+    expect(exact(null)).toBe(false)
+    expect(exact(found({}))).toBe(false)
+    expect(exact(found({ items: [song], total: 1, loose: 'metallica' }))).toBe(false)
+  })
+})
+
+describe('tubeState', () => {
+  const jobs = (extra: Partial<MusicTubeJobs>): MusicTubeJobs => ({ fetches: [], downloads: [], ...extra })
+  it('says nothing about a song nobody asked for', () => {
+    expect(tubeState('AbCdEfGhIjK', null)).toBe('')
+    expect(tubeState('AbCdEfGhIjK', jobs({}))).toBe('')
+  })
+  it('follows a song fetched to play now', () => {
+    expect(tubeState('a', jobs({ fetches: [{ id: 'a', state: 'henter', message: '' }] }))).toBe('Henter fra YouTube')
+    expect(tubeState('a', jobs({ fetches: [{ id: 'a', state: 'spiller', message: '' }] }))).toBe('Spiller nu')
+    expect(tubeState('a', jobs({ fetches: [{ id: 'a', state: 'fejl', message: 'Det gik galt.' }] }))).toBe('Det gik galt.')
+  })
+  it('follows a download into the library', () => {
+    const download = (state: string, percent = 0) => jobs({ downloads: [{ id: 'a', title: 'S', state, percent, track: null }] })
+    expect(tubeState('a', download('queued'))).toBe('I kø til download')
+    expect(tubeState('a', download('downloading', 41.6))).toBe('Downloader, 42 %')
+    expect(tubeState('a', download('done'))).toBe('I biblioteket')
+    expect(tubeState('a', download('failed'))).toBe('Download fejlede')
   })
 })

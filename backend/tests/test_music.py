@@ -7,6 +7,7 @@ server itself listed. The server is stood in for by a fake httpx in the client.
 from __future__ import annotations
 
 import ast
+import time
 from pathlib import Path
 
 import httpx
@@ -60,15 +61,44 @@ class _FakeMusicServer:
         self.cast = _cast()
         self.down: Exception | None = None
         self.answers: dict[str, httpx.Response] = {}
+        self.params: list[tuple[str, dict]] = []
+        self.jobs: list[dict] = []
 
-    def request(self, method, url, json=None, timeout=None):
+    def request(self, method, url, json=None, params=None, timeout=None):
         assert url.startswith(ADDRESS)
         path = url[len(ADDRESS):]
         self.calls.append((method, path, json))
+        self.params.append((path, dict(params or {})))
         if self.down:
             raise self.down
         if path in self.answers:
             return self.answers[path]
+        if (method, path) == ("GET", "/api/search"):
+            if "playlist" in params:
+                return httpx.Response(200, json={"items": [
+                    {"id": 20 + n, "title": f"Festsang {n}", "artist": "Bandet", "album": "A", "type": "MP3", "durationSec": 180}
+                    for n in range(3)]})
+            return httpx.Response(200, json={"items": [{"id": 7, "title": "Sang", "artist": "Kunstner", "album": "Album",
+                                                        "type": "FLAC", "durationSec": 200}, {"id": "x"}],
+                                             "total": 1, "capped": False, "albums": [], "fallbackQuery": None})
+        if method == "POST" and path.startswith(("/api/dj/queue/", "/api/admin/playback/")):
+            return httpx.Response(200, json={"ok": True})
+        if (method, path) == ("GET", "/api/admin/integrations/youtube/search"):
+            return httpx.Response(200, json=[
+                {"id": "AbCdEfGhIjK", "title": "Fundet", "artist": "YouTube", "durationSec": 201.5, "url": "https://x"},
+                {"id": "../../admin", "title": "Ikke et id", "artist": "", "durationSec": 0, "url": "https://x"}])
+        if (method, path) == ("POST", "/api/admin/integrations/youtube/fetch"):
+            return httpx.Response(200, json={"ok": True, "trackId": 77, "title": "Fundet", "artist": "YouTube",
+                                             "durationSec": 201.5, "alreadyCached": False, "error": None})
+        if (method, path) == ("POST", "/api/admin/integrations/youtube/downloads"):
+            self.jobs.append({"id": len(self.jobs) + 1, "videoId": json["urls"].rsplit("v=", 1)[1], "title": "Fundet",
+                              "artist": "YouTube", "state": "downloading", "percent": 41.6, "message": "41 %",
+                              "trackId": None, "filePath": "C:\\Music\\YouTube\\Fundet.mp3"})
+            return httpx.Response(200, json={"queued": 1, "warning": None, "jobs": self.jobs})
+        if (method, path) == ("GET", "/api/admin/integrations/youtube/downloads"):
+            return httpx.Response(200, json={"folder": "C:\\Music", "busy": True, "jobs": self.jobs + [
+                {"id": 99, "videoId": "SomebodyEls", "title": "Ikke herfra", "artist": "", "state": "done", "percent": 100,
+                 "message": None, "trackId": 5, "filePath": "C:\\x.mp3"}]})
         if (method, path) == ("GET", "/api/dj/state"):
             return httpx.Response(200, json=self.dj)
         if (method, path) == ("GET", "/api/playlists"):
@@ -264,7 +294,10 @@ def test_the_music_client_uses_a_fixed_set_of_paths():
              and n.value.startswith(("/api", "/stream"))}
     assert paths == {"/api/dj/state", "/api/playlists", "/api/admin/cast/status", "/api/dj/fade-pause",
                      "/api/dj/play", "/api/dj/next", "/api/dj/selection", "/api/dj/trim", "/api/admin/cast/",
-                     "/api/admin/cast/discover", "/api/albumart?trackId=", "/stream"}
+                     "/api/admin/cast/discover", "/api/albumart?trackId=", "/stream", "/api/search", "/api/dj/queue/",
+                     "/api/admin/playback/cue-b", "/api/admin/playback/crossfade", "/api/admin/playback/load",
+                     "/api/admin/playback/play", "/api/admin/integrations/youtube/search",
+                     "/api/admin/integrations/youtube/fetch", "/api/admin/integrations/youtube/downloads"}
 
 
 # ---- the sound and the pictures ----------------------------------------------------
@@ -328,3 +361,138 @@ def test_family_hears_the_music_only_when_given_it(client, family, music):
     assert family.post("/api/s/music/play").status_code == 403
     assert family.get("/api/s/music/stream").status_code == 403
     assert "music" not in family.get("/api/overview").json()["blocks"]
+
+
+# ---- songs: search, a playlist's songs, now or next ------------------------------
+
+def test_a_search_finds_songs_in_the_library(client, music):
+    out = client.get("/api/s/music/search", params={"q": "  sang\x00  kunstner "}).json()
+    assert out == {"query": "sang kunstner", "total": 1, "loose": "",
+                   "items": [{"id": 7, "title": "Sang", "artist": "Kunstner", "album": "Album", "duration": 200.0}]}
+    assert ("/api/search", {"q": "sang kunstner", "take": 40}) in music.params
+
+
+def test_the_server_saying_it_loosened_the_words_is_passed_on(client, music):
+    music.answers["/api/search"] = httpx.Response(200, json={"items": [], "total": 0, "fallbackQuery": "metallica"})
+    assert client.get("/api/s/music/search", params={"q": "metallica den sorte"}).json()["loose"] == "metallica"
+
+
+def test_a_search_of_one_letter_asks_nothing(client, music):
+    assert client.get("/api/s/music/search", params={"q": "a"}).json()["items"] == []
+    assert client.get("/api/s/music/youtube/search", params={"q": " "}).json()["items"] == []
+    assert not music.calls
+
+
+def test_a_playlists_songs_only_for_one_the_server_has(client, music):
+    out = client.get("/api/s/music/playlists/2").json()
+    assert out["name"] == "Fest" and [s["title"] for s in out["items"]] == ["Festsang 0", "Festsang 1", "Festsang 2"]
+    assert ("/api/search", {"playlist": 2, "take": 500}) in music.params
+    music.calls.clear()
+    assert client.get("/api/s/music/playlists/99").status_code == 400
+    assert "/api/search" not in [p for _m, p, _b in music.calls]
+
+
+def test_a_song_now_crossfades_while_the_music_plays(client, music):
+    assert client.post("/api/s/music/tracks/9/play").status_code == 200
+    assert music.paths() == ["/api/admin/playback/cue-b", "/api/admin/playback/crossfade"]
+    assert ("/api/admin/playback/cue-b", {"trackId": 9}) in music.params
+
+
+def test_a_song_now_starts_the_music_when_it_is_quiet(client, music):
+    music.dj.update(playing=False, trackId=None)
+    client.post("/api/s/music/tracks/9/play")
+    assert music.paths() == ["/api/admin/playback/load", "/api/admin/playback/play"]
+
+
+def test_a_paused_radio_is_let_go_before_a_song_now(client, music):
+    music.dj["fadePaused"] = True
+    client.post("/api/s/music/tracks/9/play")
+    assert music.paths()[0] == "/api/dj/fade-pause" and music.paths()[1:] == ["/api/admin/playback/cue-b",
+                                                                                 "/api/admin/playback/crossfade"]
+
+
+def test_a_song_next_goes_in_the_queue_before_the_schedules_next(client, music):
+    assert client.post("/api/s/music/tracks/9/next").status_code == 200
+    assert music.paths() == ["/api/dj/queue/9"]
+
+
+def test_a_song_the_library_lost_is_said_plainly(client, music):
+    music.answers["/api/dj/queue/9"] = httpx.Response(422, json={"ok": False, "error": "NotFound"})
+    r = client.post("/api/s/music/tracks/9/next")
+    assert r.status_code == 502 and r.json()["detail"] == "Sangen findes ikke længere i musikserverens bibliotek."
+
+
+@pytest.mark.parametrize("track", ["abc", "0", "-3", "99999999999"])
+def test_a_song_is_a_number_the_server_can_have(client, music, track):
+    assert client.post(f"/api/s/music/tracks/{track}/play").status_code in (400, 422)
+    assert not music.paths()
+
+
+# ---- YouTube Music -------------------------------------------------------------
+
+def test_youtube_search_passes_on_only_what_the_server_found(client, music):
+    out = client.get("/api/s/music/youtube/search", params={"q": "en sang"}).json()
+    assert out == {"query": "en sang", "items": [{"id": "AbCdEfGhIjK", "title": "Fundet", "artist": "YouTube", "duration": 201.5}]}
+    assert ("/api/admin/integrations/youtube/search", {"q": "en sang", "limit": 8}) in music.params
+
+
+def test_youtube_switched_off_in_the_music_server_is_said_in_danish(client, music):
+    music.answers["/api/admin/integrations/youtube/search"] = httpx.Response(
+        403, json={"error": "YouTube integration is off. Enable it in Settings."})
+    r = client.get("/api/s/music/youtube/search", params={"q": "en sang"})
+    assert r.status_code == 502 and r.json()["detail"].startswith("YouTube er slået fra i musikserveren.")
+
+
+def _until(check, seconds=5.0):
+    end = time.time() + seconds
+    while time.time() < end:
+        if check():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def test_a_youtube_song_now_is_fetched_and_played_on_its_own(client, music):
+    from app.sections.music import client as mc
+    out = client.post("/api/s/music/youtube/AbCdEfGhIjK/play").json()
+    assert out["fetches"][0]["id"] == "AbCdEfGhIjK"
+    assert _until(lambda: mc._fetches["AbCdEfGhIjK"]["state"] != "henter")
+    assert client.get("/api/s/music/youtube/jobs").json()["fetches"] == [{"id": "AbCdEfGhIjK", "state": "spiller", "message": ""}]
+    posts = [(p, b) for m, p, b in music.calls if m == "POST"]
+    assert posts[0] == ("/api/admin/integrations/youtube/fetch", {"videoId": "AbCdEfGhIjK"})
+    assert [p for p, _b in posts[1:]] == ["/api/admin/playback/cue-b", "/api/admin/playback/crossfade"]
+    assert ("/api/admin/playback/cue-b", {"trackId": 77}) in music.params
+
+
+def test_a_youtube_song_that_cannot_be_fetched_is_said_plainly(client, music):
+    from app.sections.music import client as mc
+    music.answers["/api/admin/integrations/youtube/fetch"] = httpx.Response(
+        502, json={"ok": False, "error": "ERROR: [youtube] AbCdEfGhIjK: Sign in to confirm you're not a bot"})
+    client.post("/api/s/music/youtube/AbCdEfGhIjK/play")
+    assert _until(lambda: mc._fetches["AbCdEfGhIjK"]["state"] == "fejl")
+    assert mc._fetches["AbCdEfGhIjK"]["message"].startswith("Musikserveren kunne ikke hente sangen fra YouTube.")
+    assert "/api/admin/playback/cue-b" not in music.paths()
+
+
+def test_one_youtube_song_is_fetched_at_a_time(client, music):
+    from app.sections.music import client as mc
+    mc._fetches["ZZZZZZZZZZZ"] = {"state": "henter", "message": "", "at": time.time()}
+    r = client.post("/api/s/music/youtube/AbCdEfGhIjK/play")
+    assert r.status_code == 400 and "henter allerede" in r.json()["detail"]
+    assert not music.paths()
+
+
+def test_a_youtube_download_goes_to_the_servers_queue_and_is_followed(client, music):
+    out = client.post("/api/s/music/youtube/AbCdEfGhIjK/download").json()
+    posts = [(p, b) for m, p, b in music.calls if m == "POST"]
+    assert posts == [("/api/admin/integrations/youtube/downloads", {"urls": "https://www.youtube.com/watch?v=AbCdEfGhIjK"})]
+    # Only what was asked for here, and nothing of where the server keeps its files.
+    assert out["downloads"] == [{"id": "AbCdEfGhIjK", "title": "Fundet", "state": "downloading", "percent": 41.6, "track": None}]
+    assert "Music" not in client.get("/api/s/music/youtube/jobs").text
+
+
+@pytest.mark.parametrize("video", ["kort", "AbCdEfGhIj!", "AbCdEfGhIjKL", "..%2F..%2Fadmin"])
+def test_no_other_youtube_id_reaches_the_server(client, music, video):
+    assert client.post(f"/api/s/music/youtube/{video}/play").status_code in (400, 404, 405)
+    assert client.post(f"/api/s/music/youtube/{video}/download").status_code in (400, 404, 405)
+    assert not music.paths()

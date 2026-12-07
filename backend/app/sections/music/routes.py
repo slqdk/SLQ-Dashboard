@@ -1,5 +1,6 @@
 """Musik's API, under /api/s/music. Everyone with the section may play, pause,
-choose playlists and turn speakers on and off; the address is set in Admin."""
+choose playlists, find songs and play them now or next, fetch a song from YouTube Music
+when the server allows it, and turn speakers on and off; the address is set in Admin."""
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Response
@@ -71,6 +72,46 @@ def speaker_on(speaker_id: str):
 @router.post("/speakers/{speaker_id}/stop")
 def speaker_off(speaker_id: str):
     return _run(client.speaker, speaker_id, False)
+
+
+@router.get("/search")
+def search(q: str = ""):
+    return _run(client.search, q)
+
+
+@router.get("/playlists/{playlist_id}")
+def playlist_songs(playlist_id: int):
+    return _run(client.playlist_songs, playlist_id)
+
+
+@router.post("/tracks/{track_id}/play")
+def play_track(track_id: int):
+    return _run(client.play_track, track_id)
+
+
+@router.post("/tracks/{track_id}/next")
+def queue_track(track_id: int):
+    return _run(client.queue_track, track_id)
+
+
+@router.get("/youtube/search")
+def youtube_search(q: str = ""):
+    return _run(client.youtube_search, q)
+
+
+@router.get("/youtube/jobs")
+def youtube_jobs():
+    return _run(client.youtube_jobs)
+
+
+@router.post("/youtube/{video_id}/play")
+def youtube_play(video_id: str):
+    return _run(client.youtube_play, video_id)
+
+
+@router.post("/youtube/{video_id}/download")
+def youtube_download(video_id: str):
+    return _run(client.youtube_download, video_id)
 
 
 @router.get("/stream")

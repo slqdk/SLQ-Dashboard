@@ -1,20 +1,28 @@
 /** Musik: the house radio, Søren's Y2KMusicServer, from the dashboard. What plays,
- *  play and pause with a fade, the next song, the volume, a playlist to hear now
- *  and the speakers to hear it on, this device among them. The server does the
- *  fading; everything goes through the dashboard's own API. */
-import { useCallback, useRef, useState } from 'react'
+ *  play and pause with a fade, the next song, the volume, a playlist to hear now and its
+ *  songs, a search through every song with YouTube Music behind it, and the speakers to
+ *  hear it on, this device among them. The server does the fading; everything goes
+ *  through the dashboard's own API. Made for a finger on the wall screen as much as for
+ *  a mouse, so the buttons are big (December 2026). */
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../core/api'
 import { listen, useListening } from '../core/listen'
-import type { MusicState, MusicTrack } from '../core/types'
+import type { MusicFound, MusicPlaylistSongs, MusicSong, MusicState, MusicTrack, MusicTube, MusicTubeJobs } from '../core/types'
 import { useNow, usePoll } from '../core/usePoll'
 import { Dialog, SectionHead } from './common'
 
 const API = '/api/s/music'
 const POLL_SECONDS = 4
 const VOLUME_WAIT_MS = 400
+const SEARCH_WAIT_MS = 300        // after the last key
+const TUBE_WAIT_MS = 1000         // YouTube by itself, when the library has nothing for the words
+const JOBS_EVERY_MS = 2500
+const FOLLOWED = ['queued', 'downloading', 'indexing']
 
 const newest = (...states: (MusicState | null | undefined)[]) =>
   states.reduce<MusicState | null>((best, s) => (s && (!best || s.at >= best.at) ? s : best), null)
+
+const said = (exc: unknown) => (exc instanceof Error ? exc.message : 'Det lykkedes ikke.')
 
 export const minutes = (seconds: number) => {
   const s = Math.max(0, Math.floor(seconds))
@@ -44,12 +52,33 @@ export function heardOn(state: MusicState | null, here: boolean): string {
   return names.length ? `Spiller på ${names.join(', ')}` : ''
 }
 
+/** Whether the library found the words themselves, and not a loosened version of them. */
+export const exact = (found: MusicFound | null) => !!found && found.items.length > 0 && !found.loose
+
+const DOWNLOADS: Record<string, string> = {
+  queued: 'I kø til download', indexing: 'Lægges i biblioteket', done: 'I biblioteket',
+  failed: 'Download fejlede', cancelled: 'Download annulleret',
+}
+
+/** What is happening to a YouTube song asked for here, in words. */
+export function tubeState(id: string, jobs: MusicTubeJobs | null): string {
+  const fetch = jobs?.fetches.find((f) => f.id === id)
+  if (fetch?.state === 'henter') return 'Henter fra YouTube'
+  if (fetch?.state === 'fejl') return fetch.message || 'Det lykkedes ikke.'
+  const download = jobs?.downloads.find((d) => d.id === id)
+  if (download) {
+    return download.state === 'downloading' ? `Downloader, ${Math.round(download.percent)} %` : DOWNLOADS[download.state] ?? download.state
+  }
+  return fetch?.state === 'spiller' ? 'Spiller nu' : ''
+}
+
 export interface Music {
   state: MusicState | null
   busy: string
   problem: string
   swapAt: number
-  run: (what: string, path: string, body?: unknown) => Promise<void>
+  /** True when the server did it. */
+  run: (what: string, path: string, body?: unknown) => Promise<boolean>
 }
 
 export function useMusic(start: MusicState | undefined, onAuthLost: () => void): Music {
@@ -61,16 +90,116 @@ export function useMusic(start: MusicState | undefined, onAuthLost: () => void):
   const run = useCallback(async (what: string, path: string, body?: unknown) => {
     setBusy(what)
     setProblem('')
+    let done = false
     try {
       const next = await api<MusicState>(`${API}/${path}`, { method: 'POST', body })
       setAnswer(next)
       if (next.swapInSec) setSwapAt(Date.now() + next.swapInSec * 1000)
+      done = true
     } catch (exc) {
-      setProblem(exc instanceof Error ? exc.message : 'Det lykkedes ikke.')
+      setProblem(said(exc))
     }
     setBusy('')
+    return done
   }, [])
   return { state: newest(start, data, answer), busy, problem, swapAt, run }
+}
+
+// ---- the search: the library first, YouTube Music behind it ------------------------
+
+interface Search {
+  q: string
+  setQ: (q: string) => void
+  words: string
+  active: boolean
+  found: MusicFound | null
+  problem: string
+  tube: { query: string; items: MusicTube[] } | null
+  tubeBusy: boolean
+  tubeProblem: string
+  jobs: MusicTubeJobs | null
+  searchTube: () => void
+  playTube: (t: MusicTube) => void
+  download: (t: MusicTube) => void
+}
+
+function useSearch(music: Music): Search {
+  const [q, setQ] = useState('')
+  const words = q.trim().replace(/\s+/g, ' ')
+  const latest = useRef(words)
+  latest.current = words
+  const active = words.length >= 2
+  const [found, setFound] = useState<MusicFound | null>(null)
+  const [problem, setProblem] = useState('')
+  const [tube, setTube] = useState<{ query: string; items: MusicTube[] } | null>(null)
+  const [tubeBusy, setTubeBusy] = useState(false)
+  const [tubeProblem, setTubeProblem] = useState('')
+  const [jobs, setJobs] = useState<MusicTubeJobs | null>(null)
+
+  useEffect(() => {
+    setTube(null)
+    setTubeProblem('')
+    if (words.length < 2) {
+      setFound(null)
+      setProblem('')
+      return
+    }
+    const timer = window.setTimeout(() => {
+      api<MusicFound>(`${API}/search?q=${encodeURIComponent(words)}`)
+        .then((f) => { if (f.query === latest.current) { setFound(f); setProblem('') } })
+        .catch((exc) => { if (words === latest.current) setProblem(said(exc)) })
+    }, SEARCH_WAIT_MS)
+    return () => window.clearTimeout(timer)
+  }, [words])
+
+  const searchTube = useCallback(() => {
+    const asked = latest.current
+    if (asked.length < 2) return
+    setTubeBusy(true)
+    setTubeProblem('')
+    api<{ query: string; items: MusicTube[] }>(`${API}/youtube/search?q=${encodeURIComponent(asked)}`)
+      .then((t) => { if (t.query === latest.current) setTube(t) })
+      .catch((exc) => { if (asked === latest.current) setTubeProblem(said(exc)) })
+      .finally(() => setTubeBusy(false))
+  }, [])
+
+  // YouTube Music by itself when the library has nothing for the words themselves.
+  useEffect(() => {
+    if (!found || found.query !== words || exact(found) || tube) return
+    const timer = window.setTimeout(searchTube, TUBE_WAIT_MS)
+    return () => window.clearTimeout(timer)
+  }, [found, words, tube, searchTube])
+
+  // What became of the YouTube songs asked for, followed while any is under way.
+  useEffect(() => {
+    if (active && !jobs) api<MusicTubeJobs>(`${API}/youtube/jobs`).then(setJobs).catch(() => undefined)
+  }, [active, jobs])
+  const following = !!jobs && (jobs.fetches.some((f) => f.state === 'henter') || jobs.downloads.some((d) => FOLLOWED.includes(d.state)))
+  useEffect(() => {
+    if (!following) return
+    const timer = window.setInterval(() => {
+      api<MusicTubeJobs>(`${API}/youtube/jobs`).then(setJobs).catch(() => undefined)
+    }, JOBS_EVERY_MS)
+    return () => window.clearInterval(timer)
+  }, [following])
+
+  const ask = useCallback(async (path: string) => {
+    try {
+      setJobs(await api<MusicTubeJobs>(`${API}/${path}`, { method: 'POST' }))
+      setTubeProblem('')
+    } catch (exc) {
+      setTubeProblem(said(exc))
+    }
+  }, [])
+  const playTube = (t: MusicTube) => {
+    // Downloaded already: it is in the library, so it plays at once.
+    const track = jobs?.downloads.find((d) => d.id === t.id && d.state === 'done')?.track
+    if (track) void music.run(`song:${track}`, `tracks/${track}/play`)
+    else void ask(`youtube/${t.id}/play`)
+  }
+  const download = (t: MusicTube) => void ask(`youtube/${t.id}/download`)
+
+  return { q, setQ, words, active, found, problem, tube, tubeBusy, tubeProblem, jobs, searchTube, playTube, download }
 }
 
 // ---- the pieces --------------------------------------------------------------------
@@ -127,10 +256,10 @@ function Transport({ music }: { music: Music }) {
     <div className="music-transport">
       <button className="music-play" aria-label={sounding ? 'Pause' : 'Afspil'} title={sounding ? 'Pause, med fade' : 'Afspil'}
         disabled={off} onClick={() => void music.run(sounding ? 'pause' : 'play', sounding ? 'pause' : 'play')}>
-        <Icon d={sounding ? PAUSE : PLAY} size={22} />
+        <Icon d={sounding ? PAUSE : PLAY} size={28} />
       </button>
       <button aria-label="Næste nummer" title="Næste nummer, med crossfade" disabled={off} onClick={() => void music.run('next', 'next')}>
-        <Icon d={NEXT} />
+        <Icon d={NEXT} size={24} />
       </button>
     </div>
   )
@@ -157,14 +286,96 @@ function Volume({ music }: { music: Music }) {
   )
 }
 
-function Switch({ on, label, busy, disabled, onChange }: {
-  on: boolean; label: string; busy?: boolean; disabled?: boolean; onChange: () => void
-}) {
+/** One song: play it now, or put it next in the queue. */
+function SongRow({ song, music, queued, onNext }: { song: MusicSong; music: Music; queued: boolean; onNext: () => void }) {
+  const playing = music.state?.track?.id === song.id
   return (
-    <button type="button" className="switch" aria-pressed={on} aria-label={label} disabled={disabled} onClick={onChange}>
-      <span className="switch-track" aria-hidden="true"><span className="switch-knob" /></span>
-      <span className="switch-text">{busy ? 'Vent' : on ? 'Til' : 'Fra'}</span>
-    </button>
+    <li className={playing ? 'music-song playing' : 'music-song'}>
+      <span className="music-song-text">
+        <span className="music-song-title">{song.title || 'Uden titel'}</span>
+        <span className="meta">{[song.artist, song.duration ? minutes(song.duration) : '', playing ? 'spiller nu' : ''].filter(Boolean).join(', ')}</span>
+      </span>
+      <span className="music-song-actions">
+        <button disabled={!!music.busy || queued} onClick={onNext}>{queued ? 'I køen' : 'Som næste'}</button>
+        <button className="primary" disabled={!!music.busy} onClick={() => void music.run(`song:${song.id}`, `tracks/${song.id}/play`)}>
+          {music.busy === `song:${song.id}` ? 'Vent' : 'Spil nu'}
+        </button>
+      </span>
+    </li>
+  )
+}
+
+function Songs({ songs, music }: { songs: MusicSong[]; music: Music }) {
+  const [queued, setQueued] = useState<number[]>([])
+  return (
+    <ul className="music-songs">
+      {songs.map((song) => (
+        <SongRow key={song.id} song={song} music={music} queued={queued.includes(song.id)}
+          onNext={() => void music.run(`next:${song.id}`, `tracks/${song.id}/next`).then((done) => {
+            if (done) setQueued((q) => [...q, song.id])
+          })} />
+      ))}
+    </ul>
+  )
+}
+
+function TubeRow({ tube, search, music }: { tube: MusicTube; search: Search; music: Music }) {
+  const state = tubeState(tube.id, search.jobs)
+  const failed = search.jobs?.fetches.some((f) => f.id === tube.id && f.state === 'fejl')
+  const fetching = !!search.jobs?.fetches.some((f) => f.state === 'henter')
+  const download = search.jobs?.downloads.find((d) => d.id === tube.id)
+  const downloading = !!download && download.state !== 'failed' && download.state !== 'cancelled'
+  return (
+    <li className="music-song">
+      <span className="music-song-text">
+        <span className="music-song-title">{tube.title || 'Uden titel'}</span>
+        <span className="meta">{[tube.artist, tube.duration ? minutes(tube.duration) : ''].filter(Boolean).join(', ')}</span>
+        {state && <span className={failed ? 'problem' : 'music-song-state'}>{state}</span>}
+      </span>
+      <span className="music-song-actions">
+        <button disabled={downloading} onClick={() => search.download(tube)}>Download</button>
+        <button className="primary" disabled={fetching || !!music.busy} onClick={() => search.playTube(tube)}>Spil nu</button>
+      </span>
+    </li>
+  )
+}
+
+function SearchBox({ search }: { search: Search }) {
+  return (
+    <div className="music-search" role="search">
+      <input type="search" value={search.q} placeholder="Søg i alle sange" aria-label="Søg i alle sange"
+        enterKeyHint="search" autoComplete="off" spellCheck={false} onChange={(e) => search.setQ(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Enter' && !exact(search.found)) search.searchTube() }} />
+      {search.q && <button type="button" onClick={() => search.setQ('')}>Ryd</button>}
+    </div>
+  )
+}
+
+function SearchResults({ search, music }: { search: Search; music: Music }) {
+  const f = search.found?.query === search.words ? search.found : null
+  const tube = search.tube?.query === search.words ? search.tube : null
+  return (
+    <section className="music-results" aria-label="Fundne sange">
+      <h3>I biblioteket</h3>
+      {search.problem && <p className="problem">{search.problem}</p>}
+      {!f && !search.problem && <p className="note">Søger.</p>}
+      {f?.loose && <p className="note">Ingen sange passer på alle ordene. Her er dem med »{f.loose}«.</p>}
+      {f && !f.items.length && <p className="note">Ingen sange i biblioteket passer.</p>}
+      {f && <Songs key={f.query} songs={f.items} music={music} />}
+      {f && f.total > f.items.length && <p className="note">{f.total - f.items.length} sange mere passer. Skriv flere ord.</p>}
+
+      <h3>YouTube Music</h3>
+      {search.tubeProblem && <p className="problem">{search.tubeProblem}</p>}
+      {tube ? (
+        tube.items.length ? (
+          <ul className="music-songs">{tube.items.map((t) => <TubeRow key={t.id} tube={t} search={search} music={music} />)}</ul>
+        ) : <p className="note">YouTube Music fandt intet.</p>
+      ) : search.tubeBusy ? <p className="note">Søger på YouTube Music. Det tager et øjeblik.</p>
+        : <button onClick={search.searchTube}>Søg på YouTube Music</button>}
+      {tube && !!tube.items.length && (
+        <p className="note">Spil nu henter sangen til musikserveren og spiller den med det samme. Download lægger den i biblioteket for altid.</p>
+      )}
+    </section>
   )
 }
 
@@ -201,35 +412,34 @@ function Playlists({ music, now }: { music: Music; now: number }) {
   )
 }
 
-function Speakers({ music }: { music: Music }) {
-  const here = useListening()
-  const speakers = music.state?.speakers
-  const busy = music.busy
+/** The songs of the playlists chosen by hand, to scroll through. Not for the schedule's
+ *  own: those change with the hour. */
+function ChosenSongs({ music }: { music: Music }) {
+  const key = (music.state?.chosen ?? []).join()
+  const [lists, setLists] = useState<MusicPlaylistSongs[]>([])
+  const [problem, setProblem] = useState('')
+  useEffect(() => {
+    setLists([])
+    setProblem('')
+    if (!key) return
+    let gone = false
+    Promise.all(key.split(',').map((id) => api<MusicPlaylistSongs>(`${API}/playlists/${id}`)))
+      .then((got) => { if (!gone) setLists(got) })
+      .catch((exc) => { if (!gone) setProblem(said(exc)) })
+    return () => { gone = true }
+  }, [key])
+  if (!key) return null
   return (
-    <section className="music-part" aria-label="Højttalere">
-      <h3>Højttalere</h3>
-      <ul className="music-speakers">
-        <li>
-          <span>Lyt på denne enhed</span>
-          <Switch on={here.on} label="Lyt på denne enhed" disabled={!music.state?.connected && !here.on} onChange={() => void listen(!here.on)} />
-        </li>
-        {speakers?.enabled && speakers.items.map((sp) => (
-          <li key={sp.id}>
-            <span>{sp.name}{sp.model && <span className="meta"> {sp.model}</span>}</span>
-            <Switch on={sp.casting} label={sp.name} busy={busy === `speaker:${sp.id}`} disabled={!!busy}
-              onChange={() => void music.run(`speaker:${sp.id}`, `speakers/${encodeURIComponent(sp.id)}/${sp.casting ? 'stop' : 'play'}`)} />
-          </li>
-        ))}
-      </ul>
-      {here.problem && <p className="problem">{here.problem}</p>}
-      {speakers && !speakers.enabled && <p className="note">Cast er slået fra i musikserveren. Det slås til i dens admin under Cast.</p>}
-      {speakers?.enabled && !speakers.items.length && <p className="note">Ingen højttalere er tilladt endnu.</p>}
-      {!!speakers?.others && <p className="note">{speakers.others} højttalere mere er fundet, men ikke tilladt. Det vælges i musikserverens admin under Cast.</p>}
-      {speakers?.enabled && (
-        <button disabled={!!busy} onClick={() => void music.run('discover', 'speakers/discover')}>
-          {busy === 'discover' ? 'Søger efter højttalere' : 'Søg efter højttalere'}
-        </button>
-      )}
+    <section className="music-part" aria-label="Sangene i den valgte playliste">
+      {lists.map((l) => (
+        <div key={l.id} className="music-chosen">
+          <h3>I {l.name}</h3>
+          <p className="note">{l.items.length} sange. Spil en nu, eller læg den som næste i køen.</p>
+          <Songs songs={l.items} music={music} />
+        </div>
+      ))}
+      {!lists.length && !problem && <p className="note">Henter sangene.</p>}
+      {problem && <p className="problem">{problem}</p>}
     </section>
   )
 }
@@ -252,13 +462,56 @@ function Upcoming({ state }: { state: MusicState | null }) {
   )
 }
 
-/** Everything: on the Musik page, and in the popup from the bar. */
+/** A speaker as one big button: the whole tile turns it on and off. */
+function SpeakerTile({ name, model, on, busy, disabled, onClick }: {
+  name: string; model?: string; on: boolean; busy?: boolean; disabled?: boolean; onClick: () => void
+}) {
+  return (
+    <button type="button" className="speaker-tile" aria-pressed={on} disabled={disabled} onClick={onClick}>
+      <span className="speaker-name">{name}{model ? <span className="meta">{model}</span> : null}</span>
+      <span className="switch-track" aria-hidden="true"><span className="switch-knob" /></span>
+      <span className="switch-text">{busy ? 'Vent' : on ? 'Til' : 'Fra'}</span>
+    </button>
+  )
+}
+
+function Speakers({ music }: { music: Music }) {
+  const here = useListening()
+  const speakers = music.state?.speakers
+  const busy = music.busy
+  return (
+    <section className="music-speakers" aria-label="Højttalere">
+      <h3>Højttalere</h3>
+      <div className="speaker-tiles">
+        <SpeakerTile name="Lyt på denne enhed" on={here.on} disabled={!music.state?.connected && !here.on} onClick={() => void listen(!here.on)} />
+        {speakers?.enabled && speakers.items.map((sp) => (
+          <SpeakerTile key={sp.id} name={sp.name} model={sp.model} on={sp.casting} busy={busy === `speaker:${sp.id}`} disabled={!!busy}
+            onClick={() => void music.run(`speaker:${sp.id}`, `speakers/${encodeURIComponent(sp.id)}/${sp.casting ? 'stop' : 'play'}`)} />
+        ))}
+      </div>
+      {here.problem && <p className="problem">{here.problem}</p>}
+      {speakers && !speakers.enabled && <p className="note">Cast er slået fra i musikserveren. Det slås til i dens admin under Cast.</p>}
+      {speakers?.enabled && !speakers.items.length && <p className="note">Ingen højttalere er tilladt endnu.</p>}
+      {!!speakers?.others && <p className="note">{speakers.others} højttalere mere er fundet, men ikke tilladt. Det vælges i musikserverens admin under Cast.</p>}
+      {speakers?.enabled && (
+        <button disabled={!!busy} onClick={() => void music.run('discover', 'speakers/discover')}>
+          {busy === 'discover' ? 'Søger efter højttalere' : 'Søg efter højttalere'}
+        </button>
+      )}
+    </section>
+  )
+}
+
+/** Everything: on the Musik page, and in the popup from the bar. The search at the top,
+ *  the speakers at the bottom (Søren, December 2026). */
 export function MusicPanel({ music }: { music: Music }) {
   const now = useNow(1000).getTime()
   const here = useListening()
+  const search = useSearch(music)
   const s = music.state
   return (
     <div className="music-panel">
+      {s?.connected && <SearchBox search={search} />}
       <div className="music-head">
         <Art track={s?.track} size={96} />
         <div className="music-head-text">
@@ -271,11 +524,16 @@ export function MusicPanel({ music }: { music: Music }) {
         </div>
       </div>
       {music.problem && <p className="problem">{music.problem}</p>}
-      <div className="music-parts">
-        <Playlists music={music} now={now} />
-        <Speakers music={music} />
-        <Upcoming state={s} />
-      </div>
+      {search.active ? <SearchResults search={search} music={music} /> : (
+        <div className="music-parts">
+          <Playlists music={music} now={now} />
+          <div className="music-side">
+            <Upcoming state={s} />
+            <ChosenSongs music={music} />
+          </div>
+        </div>
+      )}
+      <Speakers music={music} />
     </div>
   )
 }
@@ -290,20 +548,20 @@ export function MusicBar({ start, onAuthLost }: { start: MusicState | undefined;
   const where = heardOn(s, here.on)
   return (
     <section className="music-bar" aria-label="Musik">
-      <Art track={s?.track} size={46} />
+      <Art track={s?.track} size={56} />
       <NowPlaying state={s} now={now} />
       <Transport music={music} />
       {music.problem && !open
         ? <p className="problem music-bar-problem" role="alert">{music.problem}</p>
         : <p className="music-where meta">{where || (s?.connected ? 'Ingen højttalere tændt' : '')}</p>}
       <button className="music-open" aria-label="Playlister og højttalere" onClick={() => setOpen(true)} disabled={!s?.address}>
-        <Icon d={LIST} /><span className="music-open-text">Playlister og højttalere</span>
+        <Icon d={LIST} size={24} /><span className="music-open-text">Playlister og højttalere</span>
       </button>
       {open && (
         <Dialog title="Musik" wide onClose={() => setOpen(false)}>
           <MusicPanel music={music} />
           <div className="dialog-actions">
-            <button className="primary" onClick={() => setOpen(false)}>Luk</button>
+            <button className="primary music-close" onClick={() => setOpen(false)}>Luk</button>
           </div>
         </Dialog>
       )}
@@ -315,7 +573,7 @@ export function Music({ onAuthLost }: { onAuthLost: () => void }) {
   const music = useMusic(undefined, onAuthLost)
   return (
     <main className="page">
-      <SectionHead title="Musik" text="Husets radio. Vælg en playliste, så fader musikserveren over til den." />
+      <SectionHead title="Musik" text="Husets radio. Vælg en playliste, så fader musikserveren over til den. Søg i alle sange, og find det på YouTube Music, når biblioteket ikke har det." />
       <MusicPanel music={music} />
     </main>
   )

@@ -26,10 +26,17 @@ export function Dialog({ title, wide, onClose, children }: {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const node = ref.current
-    if (node && !node.open) node.showModal()
+    if (!node || node.open) return
+    node.showModal()
+    // On a touch screen a text box with the focus opens the keyboard over half the screen,
+    // as on the wall screen: there the dialog keeps the focus until a box is tapped.
+    const box = document.activeElement
+    if ((box instanceof HTMLInputElement || box instanceof HTMLTextAreaElement) && window.matchMedia?.('(pointer: coarse)').matches) {
+      node.focus()
+    }
   }, [])
   return (
-    <dialog ref={ref} className={wide ? 'wide' : undefined} onClose={onClose} onCancel={onClose}>
+    <dialog ref={ref} className={wide ? 'wide' : undefined} tabIndex={-1} onClose={onClose} onCancel={onClose}>
       <h2>{title}</h2>
       {children}
     </dialog>

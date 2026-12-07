@@ -301,6 +301,44 @@ export interface MusicState {
   swapInSec?: number
 }
 
+/** A song in the music server's library. */
+export interface MusicSong {
+  id: number
+  title: string
+  artist: string
+  album: string
+  duration: number
+}
+
+/** The library's answer to some words; `loose` is set when no song matched them all. */
+export interface MusicFound {
+  query: string
+  items: MusicSong[]
+  total: number
+  loose: string
+}
+
+/** A playlist's songs in its own order. */
+export interface MusicPlaylistSongs {
+  id: number
+  name: string
+  items: MusicSong[]
+}
+
+/** A song on YouTube Music, by its 11-character id. */
+export interface MusicTube {
+  id: string
+  title: string
+  artist: string
+  duration: number
+}
+
+/** The YouTube songs asked for here: fetched to play now, or downloaded for good. */
+export interface MusicTubeJobs {
+  fetches: { id: string; state: 'henter' | 'spiller' | 'fejl'; message: string }[]
+  downloads: { id: string; title: string; state: string; percent: number; track: number | null }[]
+}
+
 export interface Overview {
   serverTime: string
   blocks: {

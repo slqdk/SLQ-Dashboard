@@ -33,10 +33,12 @@ Proxmox LXC. **Read `docs/PLAN.md` first: decisions, what is built, what is open
   and an address can hold a key. The map shows the last 6 hours, in `client.recent`, and
   a layer that is off is not fetched.
 - **The music server has no login, so the dashboard is its gate.** `sections/music/client.py`
-  uses a fixed set of paths, and a test parses the file for them. Nothing from the browser
-  goes into an address but a speaker id the server itself listed, and only speakers it
-  allows are offered. The broadcast passes through the dashboard's login. A picture is passed
-  on only as a picture, never SVG.
+  uses a fixed set of paths, and a test parses the file for them. From the browser only these
+  reach the server: a speaker id it listed, a track number, a playlist it listed, an
+  11-character YouTube id, and search words as a query parameter. Only speakers it allows are
+  offered. YouTube goes only through the server's own YouTube feature, when it is switched on
+  there. The broadcast passes through the dashboard's login. A picture is passed on only as a
+  picture, never SVG.
 - **A section can be turned off for everyone** (`sectionsOff`, Admin → Opsætning): it leaves
   the bar, the overview, Admin and the API, and its jobs skip their turns. Nothing is deleted,
   and the grants per person are kept.

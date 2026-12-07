@@ -120,11 +120,79 @@ def familylog(path: str, query: dict) -> tuple[object, int]:
 
 SONGS = [(101, "Eksempelsang", "Eksempelbandet", 214.0), (102, "En anden sang", "Nogen", 187.0),
          (103, "Den tredje", "Andre", 201.0), (104, "Ønsket af Mor", "Hvem som helst", 176.0)]
-MUSIC_LISTS = [(1, "Morgenradio", 40), (2, "Fest", 120), (3, "Rolig aften", 64)]
+MUSIC_LISTS = [(1, "Morgenradio", 4), (2, "Fest", 30), (3, "Rolig aften", 10)]
 SPEAKERS = [("stue-1", "Stue", "Nest Audio", True), ("kokken-1", "Køkken", "Nest Mini", True),
             ("naboen-1", "Naboens", "Chromecast", False)]
-RADIO = {"started": time.time(), "playing": True, "paused": False, "trim": 80, "selected": [], "casting": set()}
+RADIO = {"started": time.time(), "playing": True, "paused": False, "trim": 80, "selected": [], "casting": set(),
+         "now": None, "cued": None, "queued": [], "youtube": True}
 SILENCE = b"\xff\xfb\x90\x64" + bytes(413)        # one MPEG-1 Layer III frame of silence: 26 ms
+# The library: the radio's own four, a party playlist to scroll through, and a quiet one.
+LIBRARY = SONGS + [(200 + n, f"Festsang {n}", "Festbandet", 180.0 + n) for n in range(1, 31)] \
+    + [(300 + n, f"Rolig sang {n}", "Stille Stemmer", 200.0 + n) for n in range(1, 11)]
+PLAYLIST_SONGS = {1: [101, 102, 103, 104], 2: [200 + n for n in range(1, 31)], 3: [300 + n for n in range(1, 11)]}
+TUBE: dict[str, tuple] = {}             # what YouTube search found: id -> (title, artist, seconds)
+DOWNLOADS: list[dict] = []
+
+
+def song(track_id: int):
+    return next((s for s in LIBRARY if s[0] == track_id), None)
+
+
+def song_item(s: tuple) -> dict:
+    return {"id": s[0], "title": s[1], "artist": s[2], "album": "Eksempelalbum", "type": "MP3", "durationSec": s[3]}
+
+
+def music_search(query: dict) -> dict:
+    take = int(query.get("take", ["6"])[0])
+    if "playlist" in query:
+        found = [song(i) for i in PLAYLIST_SONGS.get(int(query["playlist"][0]), [])]
+        return {"items": [song_item(s) for s in found if s][:take]}
+    words = query.get("q", [""])[0].lower().split()
+    text = lambda s: f"{s[1]} {s[2]}".lower()        # noqa: E731
+    hits = [s for s in LIBRARY if all(w in text(s) for w in words)]
+    loose = None
+    if not hits and words:                        # the server's own fallback: the word with most hits
+        best = max(words, key=lambda w: sum(w in text(s) for s in LIBRARY))
+        hits = [s for s in LIBRARY if best in text(s)]
+        loose = best if hits else None
+    return {"items": [song_item(s) for s in hits[:take]], "total": len(hits), "capped": len(hits) > take,
+            "albums": [], "fallbackQuery": loose}
+
+
+def tube_search(query: dict) -> tuple[object, int]:
+    if not RADIO["youtube"]:
+        return {"error": "YouTube integration is off. Enable it in Settings."}, 403
+    time.sleep(0.8)                               # yt-dlp takes a moment
+    words = query.get("q", [""])[0].strip() or "Ukendt"
+    found = []
+    for n in range(1, 4):
+        vid = f"MockTube{n:03d}"
+        TUBE[vid] = (f"{words.title()} {n}", "YouTube-kunstner", 190.0 + n)
+        found.append({"id": vid, "title": TUBE[vid][0], "artist": TUBE[vid][1], "durationSec": TUBE[vid][2],
+                      "url": f"https://www.youtube.com/watch?v={vid}"})
+    return found, 200
+
+
+def tube_track(vid: str, base: int) -> int:
+    """A YouTube song in the library from now on, under an id of its own."""
+    title, artist, seconds = TUBE.get(vid, ("YouTube-sang", "YouTube-kunstner", 200.0))
+    track_id = base + int(vid[-3:])
+    if not song(track_id):
+        LIBRARY.append((track_id, title, artist, seconds))
+    return track_id
+
+
+def download_jobs() -> list:
+    """The download queue, as it gets on: a few seconds per song."""
+    jobs = []
+    for job in DOWNLOADS:
+        age = time.time() - job["at"]
+        state = "queued" if age < 1 else "downloading" if age < 4 else "indexing" if age < 5 else "done"
+        track = tube_track(job["videoId"], 600) if state == "done" else None
+        jobs.append({"id": job["id"], "videoId": job["videoId"], "title": job["title"], "artist": "YouTube-kunstner",
+                     "state": state, "percent": min(100.0, max(0.0, (age - 1) / 3 * 100)), "message": None,
+                     "trackId": track, "filePath": f"C:\\Music\\YouTube\\{job['title']}.mp3" if track else None})
+    return list(reversed(jobs))
 
 
 def radio_now() -> tuple[int, float]:
@@ -140,13 +208,16 @@ def radio_now() -> tuple[int, float]:
 
 def music_state() -> dict:
     index, at = radio_now()
-    song = SONGS[index]
+    playing = SONGS[index]
+    picked = RADIO["now"]                       # a song played now from the dashboard, until it ends
+    if picked and time.time() - picked[1] < picked[0][3]:
+        playing, at = picked[0], time.time() - picked[1]
     scheduled = {1}
     feed = set(RADIO["selected"]) or scheduled
     upcoming = [SONGS[(index + i) % len(SONGS)] for i in (1, 2, 3)]
     return {
-        "playing": RADIO["playing"], "trackId": song[0], "title": song[1], "artist": song[2], "positionSec": round(at, 1),
-        "durationSec": song[3], "crossfading": False, "duckGain": 1.0, "ducked": False, "fadePaused": RADIO["paused"],
+        "playing": RADIO["playing"], "trackId": playing[0], "title": playing[1], "artist": playing[2], "positionSec": round(at, 1),
+        "durationSec": playing[3], "crossfading": False, "duckGain": 1.0, "ducked": False, "fadePaused": RADIO["paused"],
         "duckLevelPercent": 30, "trimPercent": RADIO["trim"], "fadeSeconds": 3.0,
         "upcoming": [{"id": n, "trackId": s[0], "title": s[1], "artist": s[2], "durationSec": s[3],
                       "source": 2 if s[0] == 104 else 1 if RADIO["selected"] else 0, "addedBy": "Mor" if s[0] == 104 else None}
@@ -161,7 +232,37 @@ def cast_devices() -> list:
              "guestAllowed": False, "online": True, "casting": i in RADIO["casting"]} for i, name, model, allowed in SPEAKERS]
 
 
-def music_post(path: str, body: dict) -> tuple[object, int]:
+def music_post(path: str, body: dict, query: dict) -> tuple[object, int]:
+    track_id = int(query.get("trackId", ["0"])[0] or 0)
+    if path.startswith("/api/dj/queue/"):
+        picked = song(int(path.rsplit("/", 1)[1]))
+        if not picked:
+            return {"ok": False, "error": "NotFound"}, 422
+        RADIO["queued"].append(picked[0])
+        return {"ok": True}, 200
+    if path in ("/api/admin/playback/cue-b", "/api/admin/playback/load"):
+        if not song(track_id):
+            return {"error": "track not found", "trackId": track_id}, 404
+        RADIO["cued"] = track_id
+        return {"state": 1}, 200
+    if path in ("/api/admin/playback/crossfade", "/api/admin/playback/play"):
+        if RADIO["cued"]:
+            RADIO["now"] = (song(RADIO["cued"]), time.time())
+            RADIO["cued"] = None
+        RADIO["playing"], RADIO["paused"] = True, False
+        return {"state": 1}, 200
+    if path == "/api/admin/integrations/youtube/fetch":
+        if not RADIO["youtube"]:
+            return {"error": "YouTube integration is off. Enable it in Settings."}, 403
+        vid = str(body.get("videoId") or "")
+        time.sleep(1.5)                           # the download
+        title, artist, seconds = TUBE.get(vid, ("YouTube-sang", "YouTube-kunstner", 200.0))
+        return {"ok": True, "trackId": tube_track(vid, 500), "title": title, "artist": artist, "durationSec": seconds,
+                "alreadyCached": False, "error": None}, 200
+    if path == "/api/admin/integrations/youtube/downloads":
+        vid = str(body.get("urls") or "").rsplit("v=", 1)[-1]
+        DOWNLOADS.append({"id": len(DOWNLOADS) + 1, "videoId": vid, "title": TUBE.get(vid, ("YouTube-sang",))[0], "at": time.time()})
+        return {"queued": 1, "warning": None, "jobs": download_jobs()}, 200
     if path == "/api/dj/selection":
         RADIO["selected"] = [i for i in body.get("playlistIds") or [] if isinstance(i, int)]
         return {"selected": RADIO["selected"], "swapInSec": 5}, 200
@@ -600,6 +701,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": "no art"}, 404)
         if path == "/music/stream":
             return self._broadcast()
+        if path == "/music/api/search":
+            return self._json(music_search(query))
+        if path == "/music/api/admin/integrations/youtube/search":
+            return self._json(*tube_search(query))
+        if path == "/music/api/admin/integrations/youtube/downloads":
+            return self._json({"folder": "C:\\Music\\YouTube", "busy": False, "jobs": download_jobs()})
         if path.startswith("/rainviewer/"):
             self.send_response(200)
             self.send_header("Content-Type", "image/png")
@@ -667,11 +774,12 @@ class Handler(BaseHTTPRequestHandler):
         return self._json({"error": "config file disabled"}, 400)
 
     def do_POST(self):  # noqa: N802
-        path = urlparse(self.path).path
+        url = urlparse(self.path)
+        path = url.path
         if path.startswith("/music/"):
             size = int(self.headers.get("Content-Length") or 0)
             body = json.loads(self.rfile.read(size) or b"{}") if size else {}
-            return self._json(*music_post(path.removeprefix("/music"), body if isinstance(body, dict) else {}))
+            return self._json(*music_post(path.removeprefix("/music"), body if isinstance(body, dict) else {}, parse_qs(url.query)))
         if urlparse(self.path).path.startswith("/overpass"):
             return self._json({"elements": [{"lat": 56.04, "lon": 9.93, "tags": {"name": "Eksempelby Brandstation"}}]})
         if urlparse(self.path).path == "/google/token":
