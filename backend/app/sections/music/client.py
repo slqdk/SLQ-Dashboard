@@ -15,7 +15,8 @@ What is used, all of it from the server's own phone page (/DJAdmin) and cast pan
                                 new song, or starts the music if it was quiet
 * POST /api/dj/play, /api/dj/fade-pause, /api/dj/next, /api/dj/trim
 * GET  /api/admin/cast/status   the speakers it remembers, without touching the net
-* POST /api/admin/cast/{id}/play and /stop, /api/admin/cast/discover
+* POST /api/admin/cast/{id}/play and /stop. Looking for new speakers and allowing them is
+                                the server's own admin's, under Cast
 * GET  /api/albumart?trackId=   the picture in a track's tags
 * GET  /stream?format=mp3       the broadcast, for "Lyt på denne enhed": passed through
                                 behind the dashboard's login, so a phone outside the
@@ -47,7 +48,6 @@ from ...core import logs, settings
 
 TIMEOUT = 5.0
 CAST_TIMEOUT = 25.0             # starting a speaker connects to it and launches a player
-DISCOVER_TIMEOUT = 20.0         # the server listens for speakers for four seconds
 FRESH_SECONDS = 2.5             # a page asking within this gets what is already here
 STREAM_STALL = 30.0             # seconds without a byte: the broadcast has stopped
 MAX_ART_BYTES = 5_000_000
@@ -73,7 +73,7 @@ REFUSALS = (
     ("Casting is switched off", "Cast er slået fra i musikserveren."),
     ("is not allowed to be used", "Højttaleren er ikke tilladt i musikserveren."),
     ("was not reachable", "Højttaleren svarer ikke lige nu."),
-    ("Unknown speaker", "Musikserveren kender ikke højttaleren. Søg efter højttalere."),
+    ("Unknown speaker", "Musikserveren kender ikke højttaleren. Den findes i musikserverens admin under Cast."),
     ("YouTube integration is off", "YouTube er slået fra i musikserveren. Det slås til i dens Settings under Integrations."),
     ("track not found", "Sangen findes ikke længere i musikserverens bibliotek."),
     ("NotFound", "Sangen findes ikke længere i musikserverens bibliotek."),
@@ -302,11 +302,6 @@ def speaker(speaker_id: str, on: bool) -> dict:
         raise ValueError("Ukendt højttaler.")
     path = f"/api/admin/cast/{quote(speaker_id, safe='')}/{'play' if on else 'stop'}"
     _json("POST", path, timeout=CAST_TIMEOUT)
-    return refresh()
-
-
-def discover() -> dict:
-    _json("POST", "/api/admin/cast/discover", timeout=DISCOVER_TIMEOUT)
     return refresh()
 
 

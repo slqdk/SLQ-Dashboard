@@ -498,11 +498,6 @@ function Speakers({ music }: { music: Music }) {
       {speakers && !speakers.enabled && <p className="note">Cast er slået fra i musikserveren. Det slås til i dens admin under Cast.</p>}
       {speakers?.enabled && !speakers.items.length && <p className="note">Ingen højttalere er tilladt endnu.</p>}
       {!!speakers?.others && <p className="note">{speakers.others} højttalere mere er fundet, men ikke tilladt. Det vælges i musikserverens admin under Cast.</p>}
-      {speakers?.enabled && (
-        <button disabled={!!busy} onClick={() => void music.run('discover', 'speakers/discover')}>
-          {busy === 'discover' ? 'Søger efter højttalere' : 'Søg efter højttalere'}
-        </button>
-      )}
     </section>
   )
 }

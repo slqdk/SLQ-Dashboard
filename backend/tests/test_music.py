@@ -114,7 +114,7 @@ class _FakeMusicServer:
         if (method, path) == ("POST", "/api/dj/play"):
             self.dj["playing"] = True
             return httpx.Response(200, json={})
-        if (method, path) in (("POST", "/api/dj/next"), ("POST", "/api/admin/cast/discover")):
+        if (method, path) == ("POST", "/api/dj/next"):
             return httpx.Response(200, json={})
         if (method, path) == ("POST", "/api/dj/trim"):
             self.dj["trimPercent"] = json["percent"]
@@ -281,9 +281,9 @@ def test_a_refusal_is_said_in_danish(client, music):
     assert client.post("/api/s/music/next").json()["detail"] == "Musikserveren svarede 500."
 
 
-def test_looking_for_speakers_waits_for_the_server(client, music):
-    assert client.post("/api/s/music/speakers/discover").status_code == 200
-    assert music.paths() == ["/api/admin/cast/discover"]
+def test_new_speakers_are_found_in_the_music_servers_admin_not_here(client, music):
+    assert client.post("/api/s/music/speakers/discover").status_code in (404, 405)
+    assert not music.paths()
 
 
 def test_the_music_client_uses_a_fixed_set_of_paths():
@@ -294,7 +294,7 @@ def test_the_music_client_uses_a_fixed_set_of_paths():
              and n.value.startswith(("/api", "/stream"))}
     assert paths == {"/api/dj/state", "/api/playlists", "/api/admin/cast/status", "/api/dj/fade-pause",
                      "/api/dj/play", "/api/dj/next", "/api/dj/selection", "/api/dj/trim", "/api/admin/cast/",
-                     "/api/admin/cast/discover", "/api/albumart?trackId=", "/stream", "/api/search", "/api/dj/queue/",
+                     "/api/albumart?trackId=", "/stream", "/api/search", "/api/dj/queue/",
                      "/api/admin/playback/cue-b", "/api/admin/playback/crossfade", "/api/admin/playback/load",
                      "/api/admin/playback/play", "/api/admin/integrations/youtube/search",
                      "/api/admin/integrations/youtube/fetch", "/api/admin/integrations/youtube/downloads"}

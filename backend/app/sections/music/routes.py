@@ -59,11 +59,6 @@ def volume(body: Volume):
     return _run(client.volume, body.percent)
 
 
-@router.post("/speakers/discover")
-def discover():
-    return _run(client.discover)
-
-
 @router.post("/speakers/{speaker_id}/play")
 def speaker_on(speaker_id: str):
     return _run(client.speaker, speaker_id, True)
