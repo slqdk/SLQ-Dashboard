@@ -327,6 +327,60 @@ def test_the_broadcast_passes_through_the_dashboard(client, music, monkeypatch):
     assert asked["url"] == f"{ADDRESS}/stream?format=mp3"         # the page's own parameters stay here
 
 
+def test_a_server_that_sends_no_mp3_is_heard_in_wav(client, music, monkeypatch):
+    """A music server on Linux answers 200 to MP3 and sends nothing: its LAME is Windows
+    only. The WAV the speakers get comes instead, and MP3 is not tried again for a while."""
+    import asyncio
+    from app.sections.music import client as mc
+    monkeypatch.setattr(mc, "FIRST_SOUND", 0.2)
+    asked = []
+
+    async def nothing():
+        await asyncio.sleep(2)
+        yield b""
+
+    async def wav():
+        yield b"RIFF\xff\xff\xff\xffWAVEfmt "
+        yield b"\x00" * 64
+
+    def handler(request):
+        asked.append(request.url.params.get("format", "wav"))
+        if request.url.params.get("format") == "mp3":
+            return httpx.Response(200, headers={"content-type": "audio/mpeg"}, content=nothing())
+        return httpx.Response(200, headers={"content-type": "audio/wav"}, content=wav())
+
+    _broadcast(monkeypatch, handler)
+    r = client.get("/api/s/music/stream")
+    assert r.status_code == 200 and r.headers["content-type"] == "audio/wav" and r.content.startswith(b"RIFF")
+    assert asked == ["mp3", "wav"]
+    client.get("/api/s/music/stream")
+    assert asked == ["mp3", "wav", "wav"]
+
+
+def test_a_broadcast_with_no_sound_at_all_is_said_plainly(client, music, monkeypatch):
+    import asyncio
+    from app.sections.music import client as mc
+    monkeypatch.setattr(mc, "FIRST_SOUND", 0.1)
+
+    async def nothing():
+        await asyncio.sleep(1)
+        yield b""
+
+    _broadcast(monkeypatch, lambda _request: httpx.Response(200, content=nothing()))
+    r = client.get("/api/s/music/stream")
+    assert r.status_code == 502 and r.json()["detail"] == "Musikserveren sender ingen lyd lige nu, hverken MP3 eller WAV."
+
+
+def test_the_check_says_whether_the_broadcast_reaches_the_dashboard(client, music, monkeypatch):
+    async def sound():
+        yield b"\xff\xfb" * 100
+
+    _broadcast(monkeypatch, lambda _request: httpx.Response(200, headers={"content-type": "audio/mpeg"}, content=sound()))
+    assert client.get("/api/s/music/stream/check").json() == {"ok": True, "kind": "audio/mpeg"}
+    _broadcast(monkeypatch, lambda _request: httpx.Response(503))
+    assert client.get("/api/s/music/stream/check").json() == {"ok": False, "problem": "Musikserveren svarede 503 på udsendelsen."}
+
+
 def test_a_broadcast_that_cannot_start_is_said_plainly(client, music, monkeypatch):
     _broadcast(monkeypatch, lambda _request: httpx.Response(503))
     r = client.get("/api/s/music/stream")

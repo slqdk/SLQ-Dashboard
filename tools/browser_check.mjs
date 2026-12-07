@@ -590,6 +590,23 @@ await page.click('.nav-listen')
 await page.waitForSelector('.nav-listen', { state: 'detached' })
 check(true, 'one press in the top bar stops it here')
 
+// A music server on Linux sends no MP3 (its LAME is Windows only): the WAV the speakers get instead.
+const mockMp3 = (on) => fetch(`${MOCK}/music/__mock`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mp3: on }) })
+await mockMp3(false)
+await page.click('.music-open')
+await page.waitForSelector('dialog .speaker-tile:has-text("Lyt på denne enhed")')
+const wavHeard = page.waitForResponse((r) => r.url().includes('/api/s/music/stream?'), { timeout: 30_000 })
+await page.click('dialog .speaker-tile:has-text("Lyt på denne enhed")')
+const wav = await wavHeard
+check(wav.status() === 200 && wav.headers()['content-type'] === 'audio/wav', 'a music server without MP3 is heard in WAV')
+await page.waitForTimeout(3000)
+check(await page.locator('dialog .speaker-tile[aria-pressed="true"]:has-text("Lyt på denne enhed")').count() === 1
+  && await page.locator('dialog .music-speakers .problem').count() === 0, 'and the browser plays it')
+await page.click('dialog .speaker-tile:has-text("Lyt på denne enhed")')
+await page.waitForSelector('.nav-listen', { state: 'detached' })
+await page.click('dialog button:has-text("Luk")')
+await mockMp3(true)
+
 // ---- the log ------------------------------------------------------------------------
 await go('admin')
 await page.click('.segmented button:text-is("Log")')

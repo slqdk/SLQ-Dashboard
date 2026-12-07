@@ -77,8 +77,28 @@ export async function listen(on: boolean): Promise<void> {
   } catch (exc) {
     if (mine !== session) return        // turned off, or on again, while it started
     drop()
-    const refused = exc instanceof DOMException && exc.name === 'NotAllowedError'
-    set({ on: false, problem: refused ? 'Browseren tillod ikke lyd. Prøv igen.' : 'Radioen svarer ikke lige nu.' })
+    if (exc instanceof DOMException && exc.name === 'NotAllowedError') {
+      set({ on: false, problem: 'Browseren tillod ikke lyd. Prøv igen.' })
+      return
+    }
+    set({ on: false, problem: 'Radioen spiller ikke. Undersøger hvorfor.' })
+    const reason = await why()
+    if (mine === session) set({ on: false, problem: reason })
+  }
+}
+
+/** What stopped the sound: the dashboard tries the broadcast itself and says what it found. */
+async function why(): Promise<string> {
+  try {
+    const res = await fetch('/api/s/music/stream/check', { credentials: 'same-origin' })
+    const found = await res.json() as { ok?: boolean; problem?: string }
+    if (found.ok) {
+      return 'Musikserveren sender lyd til dashboardet, men den nåede ikke frem til browseren. '
+        + 'Det kan være proxyen foran dashboardet, der holder den tilbage.'
+    }
+    return found.problem || 'Radioen svarer ikke lige nu.'
+  } catch {
+    return 'Radioen svarer ikke lige nu.'
   }
 }
 

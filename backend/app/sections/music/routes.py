@@ -111,14 +111,20 @@ def youtube_download(video_id: str):
 
 @router.get("/stream")
 async def stream():
-    """The radio in this browser. X-Accel-Buffering keeps a proxy in front from
-    holding the sound back in its buffers."""
+    """The radio in this browser, MP3 or WAV. X-Accel-Buffering keeps a proxy in front
+    from holding the sound back in its buffers."""
     try:
-        body = await client.stream()
+        body, kind = await client.stream()
     except client.Unavailable as exc:
         raise HTTPException(502, str(exc))
-    return StreamingResponse(body, media_type="audio/mpeg",
+    return StreamingResponse(body, media_type=kind,
                              headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+
+@router.get("/stream/check")
+async def stream_check():
+    """Why this browser hears nothing: whether the broadcast reaches the dashboard."""
+    return await client.stream_check()
 
 
 @router.get("/art/{track_id}")

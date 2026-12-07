@@ -27,6 +27,8 @@ import base64
 import hashlib
 import json
 import math
+import select
+import socket
 import struct
 import sys
 import threading
@@ -124,7 +126,11 @@ MUSIC_LISTS = [(1, "Morgenradio", 4), (2, "Fest", 30), (3, "Rolig aften", 10)]
 SPEAKERS = [("stue-1", "Stue", "Nest Audio", True), ("kokken-1", "Køkken", "Nest Mini", True),
             ("naboen-1", "Naboens", "Chromecast", False)]
 RADIO = {"started": time.time(), "playing": True, "paused": False, "trim": 80, "selected": [], "casting": set(),
-         "now": None, "cued": None, "queued": [], "youtube": True}
+         "now": None, "cued": None, "queued": [], "youtube": True,
+         "mp3": True}                           # False: a server on Linux, whose LAME is Windows only
+# The WAV the server sends the speakers: a header of unknown length, then PCM, 44.1 kHz stereo.
+WAV_HEAD = (b"RIFF" + struct.pack("<I", 0xFFFFFFFF) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 2, 44100, 176400, 4, 16)
+            + b"data" + struct.pack("<I", 0xFFFFFFFF))
 SILENCE = b"\xff\xfb\x90\x64" + bytes(413)        # one MPEG-1 Layer III frame of silence: 26 ms
 # The library: the radio's own four, a party playlist to scroll through, and a quiet one.
 LIBRARY = SONGS + [(200 + n, f"Festsang {n}", "Festbandet", 180.0 + n) for n in range(1, 31)] \
@@ -234,6 +240,9 @@ def cast_devices() -> list:
 
 def music_post(path: str, body: dict, query: dict) -> tuple[object, int]:
     track_id = int(query.get("trackId", ["0"])[0] or 0)
+    if path == "/__mock":                       # the walk plays a server on Linux with this
+        RADIO["mp3"] = bool(body.get("mp3", True))
+        return {"mp3": RADIO["mp3"]}, 200
     if path.startswith("/api/dj/queue/"):
         picked = song(int(path.rsplit("/", 1)[1]))
         if not picked:
@@ -664,15 +673,28 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             return
 
-    def _broadcast(self) -> None:
-        """The radio as a live MP3 stream, silence in real time, until the listener goes."""
+    def _gone(self, seconds: float) -> bool:
+        """Whether the listener hung up, waiting at most this long to see."""
+        ready, _, _ = select.select([self.connection], [], [], seconds)
+        return bool(ready) and not self.connection.recv(1, socket.MSG_PEEK)
+
+    def _broadcast(self, mp3: bool) -> None:
+        """The radio live, silence in real time, until the listener goes: MP3, or the WAV
+        the speakers get. Like the real server it answers 200 at once, and with its MP3
+        switched off it then sends nothing at all."""
         self.send_response(200)
-        self.send_header("Content-Type", "audio/mpeg")
+        self.send_header("Content-Type", "audio/mpeg" if mp3 else "audio/wav")
         self.send_header("Cache-Control", "no-cache")
         self.end_headers()
         try:
+            if mp3 and not RADIO["mp3"]:
+                while not self._gone(1.0):
+                    pass
+                return
+            if not mp3:
+                self.wfile.write(WAV_HEAD)
             while True:
-                self.wfile.write(SILENCE * 38)
+                self.wfile.write(SILENCE * 38 if mp3 else bytes(176400))
                 self.wfile.flush()
                 time.sleep(1)
         except OSError:
@@ -700,7 +722,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(CAMERA_PICTURE, "image/jpeg")
             return self._json({"error": "no art"}, 404)
         if path == "/music/stream":
-            return self._broadcast()
+            return self._broadcast(query.get("format") == ["mp3"])
         if path == "/music/api/search":
             return self._json(music_search(query))
         if path == "/music/api/admin/integrations/youtube/search":

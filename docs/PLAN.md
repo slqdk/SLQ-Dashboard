@@ -153,6 +153,14 @@ the person moves between pages, and "Lytter her" in the top bar turns it off fro
 It tries again three times when the stream breaks. Pausing a live stream would go on
 downloading it, so turning it off empties the source.
 
+The server's MP3 comes from NAudio.Lame, whose LAME is Windows only. On Linux, as Søren's
+server runs, `/stream?format=mp3` answers 200 and then sends nothing (0.10.5, from reading
+its code). So the dashboard waits six seconds for the first bytes, then takes `/stream`,
+the WAV the speakers get, about 1.4 Mbit/s, and stays with WAV for an hour before it tries
+MP3 again, saying so once in the log. When a browser still hears nothing, it asks
+`/stream/check`, which tries the broadcast itself: if the bytes reach the dashboard, what
+stands between the dashboard and the browser holds them back, and the page says that.
+
 **Songs and YouTube (0.10.0).** The search is the server's own `/api/search`: every word must
 match title, artist or album, and when none does the server loosens the words and says which
 it used, which the page shows. A playlist chosen by hand shows its songs in its own order
