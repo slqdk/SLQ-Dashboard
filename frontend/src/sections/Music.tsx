@@ -18,11 +18,13 @@ const SEARCH_WAIT_MS = 300        // after the last key
 const TUBE_WAIT_MS = 1000         // YouTube by itself, when the library has nothing for the words
 const JOBS_EVERY_MS = 2500
 const FOLLOWED = ['queued', 'downloading', 'indexing']
+const UPCOMING = 3                // songs shown as next in the queue
 
 const newest = (...states: (MusicState | null | undefined)[]) =>
   states.reduce<MusicState | null>((best, s) => (s && (!best || s.at >= best.at) ? s : best), null)
 
 const said = (exc: unknown) => (exc instanceof Error ? exc.message : 'Det lykkedes ikke.')
+const lower = (text: string) => text.charAt(0).toLowerCase() + text.slice(1)
 
 export const minutes = (seconds: number) => {
   const s = Math.max(0, Math.floor(seconds))
@@ -222,7 +224,7 @@ function Art({ track, size }: { track: MusicTrack | null | undefined; size: numb
   return <img className="music-art" src={`${API}/art/${track.id}`} alt="" width={size} height={size} onError={() => setMissing(track.id)} />
 }
 
-function NowPlaying({ state, now }: { state: MusicState | null; now: number }) {
+function NowPlaying({ state, now, from }: { state: MusicState | null; now: number; from?: string }) {
   const t = state?.track
   if (!state || !t) {
     const text = !state ? 'Henter musikken.' : !state.address ? 'Musikserveren er ikke sat op.'
@@ -234,7 +236,9 @@ function NowPlaying({ state, now }: { state: MusicState | null; now: number }) {
   return (
     <div className="music-now">
       <p className="music-title">{t.title || 'Uden titel'}</p>
-      <p className="music-artist">{t.artist}{state.paused ? <span className="meta">, på pause</span> : null}</p>
+      <p className="music-artist">
+        {t.artist}{from ? <span className="meta">, {from}</span> : null}{state.paused ? <span className="meta">, på pause</span> : null}
+      </p>
       {t.duration > 0 && (
         <div className="music-time">
           <span className="music-progress" role="progressbar" aria-label="Hvor langt nummeret er" aria-valuemin={0}
@@ -444,8 +448,9 @@ function ChosenSongs({ music }: { music: Music }) {
   )
 }
 
+/** The next few songs, a line each: the songs to pick from get the room. */
 function Upcoming({ state }: { state: MusicState | null }) {
-  const next = state?.upcoming ?? []
+  const next = (state?.upcoming ?? []).slice(0, UPCOMING)
   if (!next.length) return null
   return (
     <section className="music-part" aria-label="Næste i køen">
@@ -453,7 +458,7 @@ function Upcoming({ state }: { state: MusicState | null }) {
       <ol className="music-queue">
         {next.map((e, i) => (
           <li key={`${e.id}-${i}`}>
-            <span>{e.title || 'Uden titel'}</span>
+            <span className="music-queue-title">{e.title || 'Uden titel'}</span>
             <span className="meta">{e.artist}{e.why ? `, ${e.why}` : ''}{e.from ? ` fra ${e.from}` : ''}</span>
           </li>
         ))}
@@ -506,22 +511,18 @@ function Speakers({ music }: { music: Music }) {
  *  the speakers at the bottom (Søren, December 2026). */
 export function MusicPanel({ music }: { music: Music }) {
   const now = useNow(1000).getTime()
-  const here = useListening()
   const search = useSearch(music)
   const s = music.state
   return (
     <div className="music-panel">
       {s?.connected && <SearchBox search={search} />}
+      {/* One row: the speakers below say where it plays, so the head need not (Søren: the
+          head and the queue took too much room) */}
       <div className="music-head">
-        <Art track={s?.track} size={96} />
-        <div className="music-head-text">
-          <NowPlaying state={s} now={now} />
-          <p className="meta">{[s ? playingFrom(s) : '', heardOn(s, here.on)].filter(Boolean).join('. ')}</p>
-          <div className="music-controls">
-            <Transport music={music} />
-            <Volume music={music} />
-          </div>
-        </div>
+        <Art track={s?.track} size={64} />
+        <NowPlaying state={s} now={now} from={s ? lower(playingFrom(s)) : ''} />
+        <Transport music={music} />
+        <Volume music={music} />
       </div>
       {music.problem && <p className="problem">{music.problem}</p>}
       {search.active ? <SearchResults search={search} music={music} /> : (

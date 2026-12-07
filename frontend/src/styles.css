@@ -410,14 +410,13 @@ dialog:focus { outline: none; }          /* the dialog itself holds the focus on
 .music-panel { display: grid; gap: 18px; }
 .music-panel button { min-height: var(--touch); }
 .music-search { display: flex; gap: 10px; }
-.music-search input { flex: 1; min-width: 0; min-height: var(--touch); padding: 0 16px; font-size: 18px; }
-.music-head { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 16px; }
-.music-head-text { display: grid; gap: 6px; min-width: 0; }
-.music-head .music-title { font: 700 calc(26px * var(--fit))/1.15 var(--cond); }
-.music-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 32px; }
+.music-search input { flex: 1; min-width: 0; max-width: none; min-height: var(--touch); padding: 0 16px; font-size: 18px; }
+/* What plays, in one row: the playlists and their songs get the room */
+.music-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 18px; }
+.music-head .music-title { font: 700 calc(22px * var(--fit))/1.15 var(--cond); }
 .music-volume { display: flex; align-items: center; gap: 12px; }
 /* The volume's knob is a finger wide, not the browser's own few pixels */
-.music-volume input { width: 220px; height: var(--touch); padding: 0; background: none; border: 0; box-shadow: none; appearance: none; -webkit-appearance: none; }
+.music-volume input { width: 170px; height: var(--touch); padding: 0; background: none; border: 0; box-shadow: none; appearance: none; -webkit-appearance: none; }
 .music-volume input::-webkit-slider-runnable-track { height: 8px; background: var(--screen); border-radius: var(--pill); }
 .music-volume input::-webkit-slider-thumb { width: 30px; height: 30px; margin-top: -11px; background: var(--paper); border: 0; border-radius: var(--pill); appearance: none; -webkit-appearance: none; }
 .music-volume input::-moz-range-track { height: 8px; background: var(--screen); border-radius: var(--pill); }
@@ -435,12 +434,13 @@ dialog:focus { outline: none; }          /* the dialog itself holds the focus on
 .music-lists button[aria-pressed='true'] { background: var(--on); border-color: var(--on-rule); box-shadow: var(--on-lift); color: var(--on-ink); }
 .music-lists button[aria-pressed='true'] .meta { color: inherit; }
 .music-list-name { font-weight: 600; }
-.music-queue li { display: grid; padding: 3px 0; border-top: 1px solid var(--rule); }
-.music-queue li:first-child { border-top: 0; }
+.music-queue li { display: flex; align-items: baseline; gap: 10px; padding: 2px 0; }
+.music-queue-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.music-queue .meta { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Songs: the chosen playlist's to scroll through, and what a search found */
 .music-chosen { display: grid; gap: 6px; }
-.music-chosen .music-songs { max-height: 420px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.music-chosen .music-songs { max-height: min(60vh, 640px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .music-songs li { display: flex; align-items: center; gap: 12px; padding: 6px 4px 6px 0; border-top: 1px solid var(--rule); }
 .music-songs li:first-child { border-top: 0; }
 .music-songs li.playing .music-song-title { color: var(--heading); }
@@ -782,7 +782,8 @@ dialog form { display: grid; gap: 10px; }
   .music-open svg { display: block; }
   .music-open-text { display: none; }
   .music-bar-problem { order: 9; flex-basis: 100%; max-width: none; white-space: normal; }
-  .music-head { grid-template-columns: minmax(0, 1fr); }
+  .music-head { grid-template-columns: auto minmax(0, 1fr); }
+  .music-head .music-transport, .music-head .music-volume { grid-column: 1 / -1; }
   .music-parts { grid-template-columns: minmax(0, 1fr); }
   .music-songs li { flex-wrap: wrap; }
   .music-song-actions { width: 100%; }
