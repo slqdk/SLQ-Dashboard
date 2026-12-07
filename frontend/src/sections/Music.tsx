@@ -577,8 +577,8 @@ export function MusicBar({ start, onAuthLost }: { start: MusicState | undefined;
       <Art id={s?.track?.id} size={56} ask={128} />
       <NowPlaying state={s} now={now} />
       <Transport music={music} />
-      {music.problem && !open
-        ? <p className="problem music-bar-problem" role="alert">{music.problem}</p>
+      {(music.problem || here.problem) && !open
+        ? <p className="problem music-bar-problem" role="alert">{music.problem || here.problem}</p>
         : <p className="music-where meta">{where || (s?.connected ? 'Ingen højttalere tændt' : '')}</p>}
       <button className="music-open" aria-label="Playlister og højttalere" onClick={() => setOpen(true)} disabled={!s?.address}>
         <Icon d={LIST} size={24} /><span className="music-open-text">Playlister og højttalere</span>

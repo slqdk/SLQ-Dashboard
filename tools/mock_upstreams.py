@@ -127,7 +127,8 @@ SPEAKERS = [("stue-1", "Stue", "Nest Audio", True), ("kokken-1", "Køkken", "Nes
             ("naboen-1", "Naboens", "Chromecast", False)]
 RADIO = {"started": time.time(), "playing": True, "paused": False, "trim": 80, "selected": [], "casting": set(),
          "now": None, "cued": None, "queued": [], "youtube": True,
-         "mp3": True}                           # False: a server on Linux, whose LAME is Windows only
+         "mp3": True,                           # False: a server without libmp3lame, which answers 503
+         "stalled": False}                      # True: its broadcast stands still, the WAV's header alone
 # The WAV the server sends the speakers: a header of unknown length, then PCM, 44.1 kHz stereo.
 WAV_HEAD = (b"RIFF" + struct.pack("<I", 0xFFFFFFFF) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 2, 44100, 176400, 4, 16)
             + b"data" + struct.pack("<I", 0xFFFFFFFF))
@@ -242,7 +243,8 @@ def music_post(path: str, body: dict, query: dict) -> tuple[object, int]:
     track_id = int(query.get("trackId", ["0"])[0] or 0)
     if path == "/__mock":                       # the walk plays a server on Linux with this
         RADIO["mp3"] = bool(body.get("mp3", True))
-        return {"mp3": RADIO["mp3"]}, 200
+        RADIO["stalled"] = bool(body.get("stalled", False))
+        return {"mp3": RADIO["mp3"], "stalled": RADIO["stalled"]}, 200
     if path.startswith("/api/dj/queue/"):
         picked = song(int(path.rsplit("/", 1)[1]))
         if not picked:
@@ -678,16 +680,24 @@ class Handler(BaseHTTPRequestHandler):
         ready, _, _ = select.select([self.connection], [], [], seconds)
         return bool(ready) and not self.connection.recv(1, socket.MSG_PEEK)
 
+    def _until_gone(self) -> None:
+        try:
+            while not self._gone(1.0):
+                pass
+        except OSError:
+            pass
+
     def _broadcast(self, mp3: bool) -> None:
         """The radio live, silence in real time, until the listener goes: MP3, or the WAV
-        the speakers get. Like the real server it writes its headers with the first bytes,
-        so with its MP3 switched off (a server on Linux) nothing comes, not even a status."""
+        the speakers get. Like the real server it refuses MP3 with 503 when it has no
+        libmp3lame, and writes its headers with the first bytes and the WAV's header before
+        the sound: with its broadcast standing still, an MP3 listener gets nothing, not even
+        a status, and a WAV listener the header alone."""
         if mp3 and not RADIO["mp3"]:
-            try:
-                while not self._gone(1.0):
-                    pass
-            except OSError:
-                pass
+            return self._json({"error": "MP3 streaming needs libmp3lame, which is not installed"}, 503)
+        silent = RADIO["stalled"]
+        if mp3 and silent:
+            self._until_gone()
             self.close_connection = True
             return
         self.send_response(200)
@@ -697,6 +707,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if not mp3:
                 self.wfile.write(WAV_HEAD)
+                self.wfile.flush()
+            if silent:
+                self._until_gone()
+                return
             while True:
                 self.wfile.write(SILENCE * 38 if mp3 else bytes(176400))
                 self.wfile.flush()

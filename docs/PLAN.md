@@ -153,18 +153,27 @@ the person moves between pages, and "Lytter her" in the top bar turns it off fro
 It tries again three times when the stream breaks. Pausing a live stream would go on
 downloading it, so turning it off empties the source.
 
-The server's MP3 comes from NAudio.Lame, whose LAME is Windows only. On Linux, as Søren's
-server runs, `/stream?format=mp3` sends nothing at all, not even its headers: the server
-writes them with the first bytes, which never come. His own log showed it, each request
-ending after the dashboard's 30 seconds (0.10.6; 0.10.5 waited for a status and gave up
-with "ReadTimeout"). So the dashboard gives the MP3 six seconds for headers and first bytes
-together, then takes `/stream`, the WAV the speakers get, about 1.4 Mbit/s, and says so once
-in the log. After that a listener gets the WAV at once. An hour on, the MP3 is asked for
-again beside a WAV broadcast, in the background, so nobody waits for it, and the next
-listener gets MP3 if it came. The first listener after a restart waits the six seconds
-once. When a browser still hears nothing, it asks `/stream/check`, which tries the broadcast
+Søren's server is the Linux version, `y2k-music-streamer` on git.slq.dk. Its MP3 comes from
+the system's libmp3lame, and without it `/stream?format=mp3` answers 503 at once. The
+dashboard asks for MP3 and takes `/stream`, the WAV the speakers get (about 1.4 Mbit/s),
+when MP3 is refused or brings no sound within 3 seconds, saying so once in the log. The
+server writes its headers with its first bytes, and the WAV's 44-byte header before the
+sound, so a broadcast that stands still gives MP3 no answer at all and WAV its header alone:
+the dashboard says that plainly. Otherwise it sends silence every 20 ms, even when nothing
+plays, so 10 seconds without a byte means the broadcast has stopped.
+
+That is what happened on 2026-12-07 (0.10.5 to 0.10.7). The server's distribute loop counts
+microseconds as `ElapsedTicks * 1_000_000 / Stopwatch.Frequency`, and on Linux the Stopwatch
+counts nanoseconds, so the product overflows a long 2 h 33 min 43 s after the server starts.
+The loop then sleeps for 5.1 hours and spins after that: no sound for anyone, the speakers
+included, until a restart. The fix belongs in the music server. Before it was found, the
+dashboard took the silence for missing MP3 (0.10.5, 0.10.6); the stand-in now does both: a
+503 for MP3, and a broadcast that stands still.
+
+When a browser still hears nothing, it asks `/stream/check`, which tries the broadcast
 itself: if the bytes reach the dashboard, what stands between the dashboard and the browser
-holds them back, and the page says that.
+holds them back, and the page says that. A broadcast lost three times over is explained the
+same way, and the music bar shows the reason when the popup is closed.
 
 **Songs and YouTube (0.10.0).** The search is the server's own `/api/search`: every word must
 match title, artist or album, and when none does the server loosens the words and says which
@@ -189,8 +198,9 @@ into its YouTube folder for good. The page follows only the songs asked for thro
 dashboard, and never sees where the server keeps its files. One fetch at a time, as on the
 server's own page.
 
-The deployed server is a container on Proxmox, and the code on GitHub is a Windows service;
-the dashboard was built against v1.2.1 there, and Admin says what the real one answers.
+The deployed server is the Linux version on git.slq.dk, in a container on Proxmox; the code
+on GitHub is the Windows service. The dashboard was built against v1.2.1 there, and Admin
+says what the real one answers.
 
 **The Madplan.** FamilyLog 0.7.1 lets a read key read `/api/madplan/week`, the week around a
 date, Monday to Sunday, and nothing else of the Madplan (its branch `madplan-read`, with
@@ -232,7 +242,8 @@ it is turned on. A new install starts with SLQ DL and LogMyLife off.
 - The music server: built from Y2KMusicServer 1.2.1's controllers and run against a
   stand-in made from them. Casting to real speakers, and the real broadcast in a browser,
   have not run; the stand-in sends silent MP3 frames, which Chromium played. The deployed
-  server is a container, the code on GitHub a Windows service: the versions may differ.
+  server is the Linux version on git.slq.dk, the code on GitHub the Windows service: the
+  broadcast's code was read in both.
 - The Madplan against a real FamilyLog: FamilyLog's own tests on the branch, and a stand-in.
 - Search, Spil nu and YouTube against the real music server: built from its controllers and its
   own admin's calls, run against a stand-in. YouTube can ask for a sign-in from a server's

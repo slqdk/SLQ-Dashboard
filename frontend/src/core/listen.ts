@@ -52,7 +52,7 @@ function connect(): Promise<void> {
       retryTimer = window.setTimeout(() => { void connect().catch(() => undefined) }, RETRY_MS)
     } else {
       drop()
-      set({ on: false, problem: 'Forbindelsen til radioen blev afbrudt.' })
+      void explain('Forbindelsen til radioen blev afbrudt.', 'Forbindelsen til radioen blev afbrudt. Prøv igen.')
     }
   }
   player.onerror = lost
@@ -81,25 +81,25 @@ export async function listen(on: boolean): Promise<void> {
       set({ on: false, problem: 'Browseren tillod ikke lyd. Prøv igen.' })
       return
     }
-    set({ on: false, problem: 'Radioen spiller ikke. Undersøger hvorfor.' })
-    const reason = await why()
-    if (mine === session) set({ on: false, problem: reason })
+    await explain('Radioen spiller ikke.', 'Musikserveren sender lyd til dashboardet, men den nåede ikke frem til '
+      + 'browseren. Det kan være proxyen foran dashboardet, der holder den tilbage.')
   }
 }
 
-/** What stopped the sound: the dashboard tries the broadcast itself and says what it found. */
-async function why(): Promise<string> {
+/** What stopped the sound: the dashboard tries the broadcast itself and says what it found,
+ *  or `working` when the broadcast reaches it. */
+async function explain(what: string, working: string): Promise<void> {
+  const mine = session
+  set({ on: false, problem: `${what} Undersøger hvorfor.` })
+  let reason = 'Radioen svarer ikke lige nu.'
   try {
     const res = await fetch('/api/s/music/stream/check', { credentials: 'same-origin' })
     const found = await res.json() as { ok?: boolean; problem?: string }
-    if (found.ok) {
-      return 'Musikserveren sender lyd til dashboardet, men den nåede ikke frem til browseren. '
-        + 'Det kan være proxyen foran dashboardet, der holder den tilbage.'
-    }
-    return found.problem || 'Radioen svarer ikke lige nu.'
+    reason = found.ok ? working : found.problem || reason
   } catch {
-    return 'Radioen svarer ikke lige nu.'
+    // the reason stays: the dashboard did not answer either
   }
+  if (mine === session) set({ on: false, problem: reason })
 }
 
 const subscribe = (watch: () => void) => {

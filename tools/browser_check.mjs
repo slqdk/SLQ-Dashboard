@@ -33,10 +33,12 @@ const page = await context.newPage()
 const problems = []
 page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`))
 page.on('console', (m) => {
-  // The check provokes 400, 401, 403 and 503 on purpose, and a 404 from a layer that does not exist
-  // and from a song without a picture.
+  // The check provokes 400, 401, 403 and 503 on purpose, a 404 from a layer that does not exist
+  // and from a song without a picture, and a 502 from a broadcast that stands still.
   const url = m.location().url
-  if (m.type() === 'error' && !/favicon|status of (40[013]|503)/.test(m.text()) && !url.endsWith('/map/settings') && !url.includes('/api/s/music/art/')) problems.push(`console: ${m.text()} ${url}`)
+  const stalled = url.includes('/api/s/music/stream') && /status of 502/.test(m.text())
+  if (m.type() === 'error' && !/favicon|status of (40[013]|503)/.test(m.text()) && !url.endsWith('/map/settings')
+    && !url.includes('/api/s/music/art/') && !stalled) problems.push(`console: ${m.text()} ${url}`)
 })
 
 const shot = async (name) => {
@@ -582,7 +584,9 @@ await page.click('dialog .speaker-tile:has-text("Lyt på denne enhed")')
 const sound = await heard
 check(sound.status() === 200 && sound.headers()['content-type'] === 'audio/mpeg', 'this device gets the broadcast through the dashboard')
 await page.waitForSelector('.nav-listen', { timeout: 10_000 })
-check(await page.locator('dialog .speaker-tile[aria-pressed="true"]:has-text("Lyt på denne enhed")').count() === 1, 'listening here is a switch that stays on')
+await page.waitForTimeout(3000)
+check(await page.locator('dialog .speaker-tile[aria-pressed="true"]:has-text("Lyt på denne enhed")').count() === 1
+  && await page.locator('dialog .music-speakers .problem').count() === 0, 'listening here is a switch that stays on, and the browser plays it')
 await shot('music-popup')
 await page.click('dialog button:has-text("Luk")')
 check((await page.textContent('.music-where')).includes('Stue, denne enhed'), 'the bar says where the music is heard')
@@ -590,22 +594,31 @@ await page.click('.nav-listen')
 await page.waitForSelector('.nav-listen', { state: 'detached' })
 check(true, 'one press in the top bar stops it here')
 
-// A music server on Linux sends no MP3 (its LAME is Windows only): the WAV the speakers get instead.
-const mockMp3 = (on) => fetch(`${MOCK}/music/__mock`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mp3: on }) })
-await mockMp3(false)
+// A music server without libmp3lame refuses MP3 with 503: the WAV the speakers get, at once.
+const mockRadio = (state) => fetch(`${MOCK}/music/__mock`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ mp3: true, stalled: false, ...state }) })
+const listenTile = 'dialog .speaker-tile:has-text("Lyt på denne enhed")'
+await mockRadio({ mp3: false })
 await page.click('.music-open')
-await page.waitForSelector('dialog .speaker-tile:has-text("Lyt på denne enhed")')
-const wavHeard = page.waitForResponse((r) => r.url().includes('/api/s/music/stream?'), { timeout: 30_000 })
-await page.click('dialog .speaker-tile:has-text("Lyt på denne enhed")')
+await page.waitForSelector(listenTile)
+const wavHeard = page.waitForResponse((r) => r.url().includes('/api/s/music/stream?'), { timeout: 15_000 })
+await page.click(listenTile)
 const wav = await wavHeard
 check(wav.status() === 200 && wav.headers()['content-type'] === 'audio/wav', 'a music server without MP3 is heard in WAV')
 await page.waitForTimeout(3000)
-check(await page.locator('dialog .speaker-tile[aria-pressed="true"]:has-text("Lyt på denne enhed")').count() === 1
+check(await page.locator(`${listenTile}[aria-pressed="true"]`).count() === 1
   && await page.locator('dialog .music-speakers .problem').count() === 0, 'and the browser plays it')
-await page.click('dialog .speaker-tile:has-text("Lyt på denne enhed")')
+await page.click(listenTile)
 await page.waitForSelector('.nav-listen', { state: 'detached' })
+
+// A broadcast that stands still sends the WAV's header alone: said in the popup and the bar.
+await mockRadio({ stalled: true })
+await page.click(listenTile)
+await page.waitForSelector('dialog .music-speakers .problem:has-text("sender ingen lyd")', { timeout: 30_000 })
+check(await page.locator(`${listenTile}[aria-pressed="false"]`).count() === 1, 'a broadcast without sound is said plainly, and the switch goes off')
 await page.click('dialog button:has-text("Luk")')
-await mockMp3(true)
+check((await page.textContent('.music-bar-problem')).includes('sender ingen lyd'), 'the bar says it too')
+await mockRadio({})
 
 // ---- the log ------------------------------------------------------------------------
 await go('admin')
