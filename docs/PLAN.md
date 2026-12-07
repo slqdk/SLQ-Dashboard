@@ -224,7 +224,8 @@ section first ran. A row a day (`car_days`) keeps the raw figures: the pump pric
 through the day, the mean temperature at home, and the 24 hours' spot prices and charges.
 The costs are worked out when asked for, with the asker's own cars (`model.py`), so a
 corrected car corrects the whole log. Each person has their own cars; until they change
-them, typical ones: 17 kWh and 5.5 and 4.5 l per 100 km in mild weather, 15,000 km a year.
+them, typical ones: 17 kWh per 100 km, and 18 and 22 km/l, in mild weather, and 15,000 km a
+year. Petrol and diesel are given in km/l, as Danes give them (Søren: "Lav indstilling om til km/L").
 
 - **Pump prices.** Since 1 January 2026 the fuel companies must publish their pump prices
   online as they change (the price-marking order; KFST's guidance recommends a JSON API).

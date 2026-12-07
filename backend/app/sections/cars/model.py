@@ -34,8 +34,8 @@ DEFAULT_PROFILE: dict = {
     "chargeLoss": 10.0,     # % lost between the meter and the battery
     "homeShare": 90.0,      # % charged at home; the rest at public chargers
     "publicPrice": 3.5,     # kr/kWh at public chargers, VAT included
-    "petrolL": 5.5,         # l/100 km in mild weather
-    "dieselL": 4.5,
+    "petrolKmL": 18.0,      # km/l in mild weather, as Danes give it
+    "dieselKmL": 22.0,
     "evFixed": 0.0,         # kr a year: owner tax, insurance, service and tyres
     "petrolFixed": 0.0,
     "dieselFixed": 0.0,
@@ -51,12 +51,21 @@ LIMITS: dict[str, tuple[float, float, str]] = {
     "chargeLoss": (0, 30, "float"),
     "homeShare": (0, 100, "float"),
     "publicPrice": (0, 15, "float"),
-    "petrolL": (2, 20, "float"),
-    "dieselL": (2, 20, "float"),
+    "petrolKmL": (4, 50, "float"),
+    "dieselKmL": (4, 50, "float"),
     "evFixed": (0, 200_000, "float"),
     "petrolFixed": (0, 200_000, "float"),
     "dieselFixed": (0, 200_000, "float"),
 }
+
+# What the person calls each setting, for the messages: the keys are identifiers.
+NAMES = {
+    "kmPerYear": "Km om året", "evKwh": "Elbilens forbrug", "evBattery": "Batteriet", "evHeatPump": "Varmepumpe",
+    "chargerKw": "Ladeboksen", "chargeLoss": "Ladetabet", "homeShare": "Andelen ladet hjemme", "publicPrice": "Prisen ude",
+    "petrolKmL": "Benzinbilens km/l", "dieselKmL": "Dieselbilens km/l", "evFixed": "Elbilens faste udgifter",
+    "petrolFixed": "Benzinbilens faste udgifter", "dieselFixed": "Dieselbilens faste udgifter",
+}
+OLD_KEYS = {"petrolL": "petrolKmL", "dieselL": "dieselKmL"}     # 0.11.0 kept l/100 km
 
 CARS = ("ev", "evArrival", "petrol", "diesel")
 FIXED = {"ev": "evFixed", "evArrival": "evFixed", "petrol": "petrolFixed", "diesel": "dieselFixed"}
@@ -73,19 +82,20 @@ def clean_profile(patch: dict, held: dict | None = None) -> dict:
         if key not in LIMITS:
             raise Invalid(f"Ukendt indstilling: {key}.")
         low, high, kind = LIMITS[key]
+        name = NAMES[key]
         if kind == "bool":
             if not isinstance(value, bool):
-                raise Invalid(f"{key} skal være ja eller nej.")
+                raise Invalid(f"{name} skal være ja eller nej.")
             out[key] = value
             continue
         if isinstance(value, bool):
-            raise Invalid(f"{key} skal være et tal.")
+            raise Invalid(f"{name} skal være et tal.")
         try:
             number = float(value)
         except (TypeError, ValueError):
-            raise Invalid(f"{key} skal være et tal.") from None
+            raise Invalid(f"{name} skal være et tal.") from None
         if not low <= number <= high:
-            raise Invalid(f"{key} skal være mellem {low:g} og {high:g}.")
+            raise Invalid(f"{name} skal være mellem {low:g} og {high:g}.")
         out[key] = int(round(number)) if kind == "int" else number
     return out
 
@@ -172,8 +182,8 @@ def day_costs(day: dict, profile: dict, markup_ore: float) -> dict:
         "evKwh": per_100, "evCold": ev_cold(profile, temp) - 1, "fuelCold": fuel_cold - 1,
         "rangeKm": range_km(profile, temp),
         "ev": electric(smart), "evArrival": electric(arrival),
-        "petrol": None if petrol is None else profile["petrolL"] * fuel_cold * petrol,
-        "diesel": None if diesel is None else profile["dieselL"] * fuel_cold * diesel,
+        "petrol": None if petrol is None else 100 / profile["petrolKmL"] * fuel_cold * petrol,
+        "diesel": None if diesel is None else 100 / profile["dieselKmL"] * fuel_cold * diesel,
     }
 
 

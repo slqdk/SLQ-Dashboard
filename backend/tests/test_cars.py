@@ -98,8 +98,8 @@ def test_a_day_costs_what_its_prices_and_its_cold_say():
     assert got["elSmart"] == pytest.approx(smart) and got["elArrival"] == pytest.approx(arrival)
     assert got["ev"] == pytest.approx(per_100 * (0.9 * smart + 0.1 * 3.5))
     assert got["evArrival"] == pytest.approx(per_100 * (0.9 * arrival + 0.1 * 3.5))
-    assert got["petrol"] == pytest.approx(5.5 * 1.06 * 13.59)
-    assert got["diesel"] == pytest.approx(4.5 * 1.06 * 12.29)
+    assert got["petrol"] == pytest.approx(100 / 18 * 1.06 * 13.59)              # 18 km/l
+    assert got["diesel"] == pytest.approx(100 / 22 * 1.06 * 12.29)              # 22 km/l
     assert got["evCold"] == pytest.approx(0.15) and got["fuelCold"] == pytest.approx(0.06)
     nothing = model.day_costs({"day": "2026-12-08"}, cars, 0.0)
     assert [nothing[c] for c in model.CARS] == [None] * 4
@@ -125,10 +125,11 @@ def test_months_and_totals_count_at_the_persons_km_and_fixed_costs():
 
 @pytest.mark.parametrize("patch,problem", [
     ({"wheels": 4}, "Ukendt indstilling: wheels."),
-    ({"evKwh": 2}, "evKwh skal være mellem 8 og 40."),
-    ({"evKwh": "mange"}, "evKwh skal være et tal."),
-    ({"evHeatPump": "ja"}, "evHeatPump skal være ja eller nej."),
-    ({"kmPerYear": True}, "kmPerYear skal være et tal."),
+    ({"evKwh": 2}, "Elbilens forbrug skal være mellem 8 og 40."),
+    ({"evKwh": "mange"}, "Elbilens forbrug skal være et tal."),
+    ({"evHeatPump": "ja"}, "Varmepumpe skal være ja eller nej."),
+    ({"kmPerYear": True}, "Km om året skal være et tal."),
+    ({"petrolKmL": 99}, "Benzinbilens km/l skal være mellem 4 og 50."),
 ])
 def test_a_car_setting_out_of_bounds_is_refused(patch, problem):
     from app.sections.cars import model
@@ -358,14 +359,28 @@ def test_the_log_is_worked_out_with_the_persons_own_cars(client, family):
     assert log["since"] == day and log["customised"] is False
     first = log["days"][-1]
     assert first["ev"] < first["evArrival"] and first["ev"] < first["diesel"] < first["petrol"]
-    r = client.put("/api/s/cars/profile", json={"petrolL": 7.0, "evHeatPump": False})
+    r = client.put("/api/s/cars/profile", json={"petrolKmL": 14.0, "evHeatPump": False})
     assert r.status_code == 200 and r.json()["customised"] is True
-    assert r.json()["days"][-1]["petrol"] == pytest.approx(7.0 * 1.06 * 13.49)
+    assert r.json()["days"][-1]["petrol"] == pytest.approx(100 / 14 * 1.06 * 13.49)
     other = family.get("/api/s/cars/log").json()
-    assert other["profile"]["petrolL"] == 5.5 and other["customised"] is False   # the family has its own cars
+    assert other["profile"]["petrolKmL"] == 18 and other["customised"] is False   # the family has its own cars
     bad = client.put("/api/s/cars/profile", json={"evKwh": 100})
-    assert bad.status_code == 400 and bad.json()["detail"] == "evKwh skal være mellem 8 og 40."
-    assert client.delete("/api/s/cars/profile").json()["profile"]["petrolL"] == 5.5
+    assert bad.status_code == 400 and bad.json()["detail"] == "Elbilens forbrug skal være mellem 8 og 40."
+    assert client.delete("/api/s/cars/profile").json()["profile"]["petrolKmL"] == 18
+
+
+def test_cars_saved_in_litres_per_100_km_are_read_as_km_per_litre(client):
+    """0.11.0 kept petrol and diesel in l/100 km."""
+    import json as _json
+    from app.core import db
+    from app.sections.cars import store
+    me = client.get("/api/auth/status").json()["user"]["id"]
+    with db.connect() as con:
+        con.execute("INSERT INTO car_profiles (user_id, profile, updated_at) VALUES (?,?,?)",
+                    (me, _json.dumps({"petrolL": 5.0, "dieselL": 4.0, "kmPerYear": 20000}), db.utcnow()))
+    cars = store.profile(me)
+    assert (cars["petrolKmL"], cars["dieselKmL"], cars["kmPerYear"]) == (20.0, 25.0, 20000)
+    assert "petrolL" not in cars
 
 
 def test_the_overview_shows_the_newest_day_and_asks_no_one(client, monkeypatch):

@@ -162,12 +162,12 @@ function Today({ day, profile, mild }: { day: CarDay; profile: CarProfile; mild:
         <div className="cars-tile">
           <p className="cars-name"><LineKey car="petrol" />Benzin</p>
           <p className="cars-cost">{money(day.petrol)}</p>
-          <p className="meta">{unit(day.petrolPrice)} kr/l, {one(profile.petrolL * (1 + day.fuelCold))} l pr. 100 km i dag.</p>
+          <p className="meta">{unit(day.petrolPrice)} kr/l, {one(profile.petrolKmL / (1 + day.fuelCold))} km/l i dag.</p>
         </div>
         <div className="cars-tile">
           <p className="cars-name"><LineKey car="diesel" />Diesel</p>
           <p className="cars-cost">{money(day.diesel)}</p>
-          <p className="meta">{unit(day.dieselPrice)} kr/l, {one(profile.dieselL * (1 + day.fuelCold))} l pr. 100 km i dag.</p>
+          <p className="meta">{unit(day.dieselPrice)} kr/l, {one(profile.dieselKmL / (1 + day.fuelCold))} km/l i dag.</p>
         </div>
       </div>
       <p className="cars-cold">
@@ -266,13 +266,13 @@ const FIELDS: { group: string; fields: { key: keyof CarProfile; label: string; s
   },
   {
     group: 'Benzinbil', fields: [
-      { key: 'petrolL', label: 'Forbrug, l pr. 100 km i mildt vejr', step: '0.1' },
+      { key: 'petrolKmL', label: 'Kører, km/l i mildt vejr', step: '0.1' },
       { key: 'petrolFixed', label: 'Faste udgifter, kr om året', step: '100' },
     ],
   },
   {
     group: 'Dieselbil', fields: [
-      { key: 'dieselL', label: 'Forbrug, l pr. 100 km i mildt vejr', step: '0.1' },
+      { key: 'dieselKmL', label: 'Kører, km/l i mildt vejr', step: '0.1' },
       { key: 'dieselFixed', label: 'Faste udgifter, kr om året', step: '100' },
     ],
   },

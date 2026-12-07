@@ -137,6 +137,9 @@ def profile(user_id: int) -> dict:
     with db.connect() as con:
         r = con.execute("SELECT profile FROM car_profiles WHERE user_id=?", (user_id,)).fetchone()
     held = json.loads(r["profile"]) if r else {}
+    for old, new in model.OLD_KEYS.items():         # litres per 100 km, as 0.11.0 kept them
+        if old in held and new not in held and held[old]:
+            held[new] = round(100 / float(held[old]), 1)
     return {**model.DEFAULT_PROFILE, **{k: v for k, v in held.items() if k in model.DEFAULT_PROFILE}}
 
 

@@ -339,7 +339,8 @@ export interface MusicTubeJobs {
   downloads: { id: string; title: string; state: string; percent: number; track: number | null }[]
 }
 
-/** Bilregnskab: one person's cars. kWh and litres are per 100 km in mild weather. */
+/** Bilregnskab: one person's cars. The electric car's kWh are per 100 km, the others' km per litre,
+ *  all in mild weather. */
 export interface CarProfile {
   kmPerYear: number
   evKwh: number
@@ -349,8 +350,8 @@ export interface CarProfile {
   chargeLoss: number
   homeShare: number
   publicPrice: number
-  petrolL: number
-  dieselL: number
+  petrolKmL: number
+  dieselKmL: number
   evFixed: number
   petrolFixed: number
   dieselFixed: number
