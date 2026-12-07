@@ -19,6 +19,8 @@ const TUBE_WAIT_MS = 1000         // YouTube by itself, when the library has not
 const JOBS_EVERY_MS = 2500
 const FOLLOWED = ['queued', 'downloading', 'indexing']
 const UPCOMING = 3                // songs shown as next in the queue
+const CLOSE_AFTER_MS = 60 * 60_000  // the popup closes itself after an hour nobody touched it
+const TOUCHES = ['pointerdown', 'keydown', 'wheel'] as const
 
 const newest = (...states: (MusicState | null | undefined)[]) =>
   states.reduce<MusicState | null>((best, s) => (s && (!best || s.at >= best.at) ? s : best), null)
@@ -434,7 +436,7 @@ function ChosenSongs({ music }: { music: Music }) {
   }, [key])
   if (!key) return null
   return (
-    <section className="music-part" aria-label="Sangene i den valgte playliste">
+    <section className="music-part music-picked" aria-label="Sangene i den valgte playliste">
       {lists.map((l) => (
         <div key={l.id} className="music-chosen">
           <h3>I {l.name}</h3>
@@ -504,13 +506,19 @@ function Speakers({ music }: { music: Music }) {
 
 /** Everything: on the Musik page, and in the popup from the bar. The search at the top,
  *  the speakers at the bottom (Søren, December 2026). */
-export function MusicPanel({ music }: { music: Music }) {
+export function MusicPanel({ music, onClose }: { music: Music; onClose?: () => void }) {
   const now = useNow(1000).getTime()
   const search = useSearch(music)
   const s = music.state
   return (
     <div className="music-panel">
-      {s?.connected && <SearchBox search={search} />}
+      {(s?.connected || onClose) && (
+        <div className="music-top">
+          {s?.connected && <SearchBox search={search} />}
+          {/* At the top, by the search: after it in the order, so the search box gets the focus */}
+          {onClose && <button className="primary music-close" onClick={onClose}>Luk</button>}
+        </div>
+      )}
       {/* One row: the speakers below say where it plays, so the head need not (Søren: the
           head and the queue took too much room) */}
       <div className="music-head">
@@ -538,6 +546,20 @@ export function MusicPanel({ music }: { music: Music }) {
 export function MusicBar({ start, onAuthLost }: { start: MusicState | undefined; onAuthLost: () => void }) {
   const music = useMusic(start, onAuthLost)
   const [open, setOpen] = useState(false)
+  // Left open on the wall screen, the popup closes itself after an hour without a touch.
+  useEffect(() => {
+    if (!open) return
+    let timer = window.setTimeout(() => setOpen(false), CLOSE_AFTER_MS)
+    const touched = () => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => setOpen(false), CLOSE_AFTER_MS)
+    }
+    TOUCHES.forEach((kind) => document.addEventListener(kind, touched, { passive: true }))
+    return () => {
+      window.clearTimeout(timer)
+      TOUCHES.forEach((kind) => document.removeEventListener(kind, touched))
+    }
+  }, [open])
   const now = useNow(1000).getTime()
   const here = useListening()
   const s = music.state
@@ -554,11 +576,8 @@ export function MusicBar({ start, onAuthLost }: { start: MusicState | undefined;
         <Icon d={LIST} size={24} /><span className="music-open-text">Playlister og højttalere</span>
       </button>
       {open && (
-        <Dialog title="Musik" wide onClose={() => setOpen(false)}>
-          <MusicPanel music={music} />
-          <div className="dialog-actions">
-            <button className="primary music-close" onClick={() => setOpen(false)}>Luk</button>
-          </div>
+        <Dialog title="Musik" wide className="music-dialog" onClose={() => setOpen(false)}>
+          <MusicPanel music={music} onClose={() => setOpen(false)} />
         </Dialog>
       )}
     </section>

@@ -403,7 +403,28 @@ label.check .cal-dot { align-self: center; margin-top: 0; }
 .music-transport button { display: grid; place-items: center; width: var(--touch); height: var(--touch); padding: 0; border-radius: var(--pill); }
 .music-transport .music-play { width: var(--touch-big); height: var(--touch-big); background: var(--primary); border-color: var(--primary-rule); box-shadow: var(--primary-lift); color: var(--primary-ink); }
 .music-open { flex: none; min-height: var(--touch); padding: 0 18px; font-size: 16px; }
-.music-close { min-width: 120px; min-height: var(--touch); font-size: 16px; }
+.music-top { display: flex; gap: 12px; }
+.music-top .music-search { flex: 1; min-width: 0; }
+.music-close { flex: none; min-width: 110px; min-height: var(--touch); margin-left: auto; font-size: 16px; }
+
+/* The popup never scrolls; its lists do, by finger or wheel (Søren, December 2026). Not on a
+   phone: there is no room for it all there, so the popup scrolls as a page would. */
+@media (min-width: 761px) {
+  dialog.music-dialog[open] { display: flex; flex-direction: column; height: min(calc(100dvh - 32px), 1200px); max-height: calc(100dvh - 32px); overflow: hidden; }
+  dialog.music-dialog > h2 { flex: none; }
+  .music-dialog .music-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 16px; }
+  .music-dialog .music-panel > * { flex: none; }
+  .music-dialog .music-panel > .music-parts, .music-dialog .music-panel > .music-results { flex: 1 1 0; min-height: 0; }
+  .music-dialog .music-parts { grid-template-rows: minmax(0, 1fr); align-items: stretch; }
+  .music-dialog .music-parts > .music-part, .music-dialog .music-results {
+    align-content: start; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding-right: 6px;
+  }
+  .music-dialog .music-side { display: flex; flex-direction: column; min-height: 0; }
+  .music-dialog .music-side > * { flex: none; }
+  .music-dialog .music-side > .music-picked { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+  .music-dialog .music-chosen { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .music-dialog .music-chosen .music-songs { flex: 1; min-height: 0; max-height: none; }
+}
 dialog:focus { outline: none; }          /* the dialog itself holds the focus on a touch screen */
 .music-open svg { display: none; }
 
