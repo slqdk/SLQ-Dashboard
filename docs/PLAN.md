@@ -1,6 +1,6 @@
 # SLQ Dashboard: plan and status
 
-Last updated 2026-12-06. Read this before changing anything.
+Last updated 2026-12-07. Read this before changing anything.
 
 ## Decided by Søren (2026-11-06, 2026-12-06)
 
