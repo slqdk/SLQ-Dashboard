@@ -339,6 +339,79 @@ export interface MusicTubeJobs {
   downloads: { id: string; title: string; state: string; percent: number; track: number | null }[]
 }
 
+/** Bilregnskab: one person's cars. kWh and litres are per 100 km in mild weather. */
+export interface CarProfile {
+  kmPerYear: number
+  evKwh: number
+  evBattery: number
+  evHeatPump: boolean
+  chargerKw: number
+  chargeLoss: number
+  homeShare: number
+  publicPrice: number
+  petrolL: number
+  dieselL: number
+  evFixed: number
+  petrolFixed: number
+  dieselFixed: number
+}
+
+export type Car = 'ev' | 'evArrival' | 'petrol' | 'diesel'
+
+/** One day of the log, worked out with the person's cars: kr per 100 km in each. */
+export interface CarDay extends Record<Car, number | null> {
+  day: string
+  temp: number | null
+  rain: number | null
+  snow: number | null
+  petrolPrice: number | null
+  dieselPrice: number | null
+  spot: number | null
+  elSmart: number | null
+  elArrival: number | null
+  evKwh: number
+  evCold: number
+  fuelCold: number
+  rangeKm: number
+}
+
+export interface CarMonth extends Record<Car, number | null> {
+  month: string
+  days: number
+  evMonth: number | null
+  evArrivalMonth: number | null
+  petrolMonth: number | null
+  dieselMonth: number | null
+}
+
+export interface CarSource { name: string; ok: boolean; text: string; at: number; lastOk: number | null }
+
+export interface CarLog {
+  profile: CarProfile
+  defaults: CarProfile
+  customised: boolean
+  markup: number
+  tariff: string
+  area: string
+  days: CarDay[]
+  months: CarMonth[]
+  totals: Record<Car, number | null>
+  since: string | null
+  sources: CarSource[]
+}
+
+export interface CarOverview {
+  day: string | null
+  temp?: number | null
+  rangeKm?: number
+  mildRangeKm?: number
+  evCold?: number
+  ev?: number | null
+  evArrival?: number | null
+  petrol?: number | null
+  diesel?: number | null
+}
+
 export interface Overview {
   serverTime: string
   blocks: {
@@ -348,6 +421,7 @@ export interface Overview {
     news?: { items: NewsItem[]; feeds: NewsFeedState[] }
     logmylife?: { onThisDay: LifeEvent[]; latest: LifeEvent[]; total: number }
     aktier?: { mode: string; positions: number; importedAt: string | null; week: StockWeek | null }
+    cars?: CarOverview
     familylog?: FamilyLogState
     f1?: F1Block
     latenight?: LateNightBlock

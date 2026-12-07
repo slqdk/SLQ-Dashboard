@@ -236,6 +236,38 @@ function Secret({ label, name, setup, value, onChange }: {
   )
 }
 
+/** Bilregnskab: the grid company's household tariff, from the list the section's job keeps,
+ *  and the power company's own addition. */
+function CarSetup({ form, pins, change, status }: {
+  form: Record<string, unknown>; pins: Record<string, string>; change: (key: string, value: unknown) => void
+  status: React.ReactNode
+}) {
+  const [tariffs, setTariffs] = useState<{ key: string; owner: string; note: string }[] | null>(null)
+  useEffect(() => {
+    api<{ tariffs: { key: string; owner: string; note: string }[] }>('/api/s/cars/tariffs')
+      .then((r) => setTariffs(r.tariffs))
+      .catch(() => setTariffs([]))
+  }, [])
+  const chosen = String(form.carTariff ?? '')
+  return (
+    <fieldset>
+      <legend>Bilregnskab</legend>
+      {status}
+      <label>Netselskab og tarif
+        <select value={chosen} onChange={(e) => change('carTariff', e.target.value)}>
+          <option value="">Vælg netselskab</option>
+          {chosen && tariffs && !tariffs.some((t) => t.key === chosen) && <option value={chosen}>{chosen}</option>}
+          {(tariffs ?? []).map((t) => <option key={t.key} value={t.key}>{t.owner}, {t.note}</option>)}
+        </select>
+        {tariffs && !tariffs.length && <span className="meta">Listen hentes fra Energi Data Service, når sektionen er startet. Kom tilbage om lidt.</span>}
+      </label>
+      <Field label="Elselskabets tillæg, øre pr. kWh uden moms" name="carMarkup" type="number" form={form} pins={pins} onChange={change}
+        hint="Det, elselskabet lægger oven på spotprisen. Står på elregningen." />
+      <p className="note">Netselskabet står på elregningen. Tariffen giver strømmens pris time for time, så Bilregnskab kan regne på at lade i de billigste timer og på at lade ved hjemkomst kl. 17, hvor tariffen er højest.</p>
+    </fieldset>
+  )
+}
+
 const MAP_LAYERS: [string, string][] = [
   ['alarms', '112-alarmer'], ['traffic', 'Trafik'], ['autobahn', 'Autobahn'], ['lightning', 'Lyn'],
   ['radar', 'Regnradar'], ['forecast', 'Vejrudsigt'], ['wind', 'Vind (DMI)'], ['sealevel', 'Vandstand'],
@@ -391,7 +423,7 @@ function SetupPage({ onAuthLost, onSectionsChanged }: { onAuthLost: () => void; 
   const save = async (e: React.FormEvent) => {
     e.preventDefault()
     const keys = ['publicUrl', 'timezone', 'homeName', 'homeLat', 'homeLon', 'googleClientId', 'sectionsOff',
-      'dkliveLayers', 'priceArea', 'photoContact', 'familylogUrl', 'musicUrl', 'go2rtcUrl', 'nordnetMode']
+      'dkliveLayers', 'priceArea', 'photoContact', 'familylogUrl', 'musicUrl', 'go2rtcUrl', 'nordnetMode', 'carTariff', 'carMarkup']
     const body: Record<string, unknown> = {}
     for (const key of keys) if (!pins[key]) body[key] = form[key]
     for (const key of ['googleClientSecret', 'youtubeApiKey', ...MAP_KEYS.map((k) => k.name)]) {
@@ -561,6 +593,8 @@ function SetupPage({ onAuthLost, onSectionsChanged }: { onAuthLost: () => void; 
         </label>
         <p className="note">Hver person importerer sin egen CSV-fil fra Nordnet på siden Aktier. Kurserne hentes fra Yahoo Finance, som er gratis, men ikke et officielt API. Kun ISIN-numrene sendes dertil.</p>
       </fieldset>
+
+      {!off.includes('cars') && <CarSetup form={form} pins={pins} change={change} status={status('cars')} />}
 
       <div className="setup-actions">
         <button type="submit" className="primary">Gem opsætning</button>

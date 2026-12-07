@@ -12,6 +12,7 @@ sin egen LXC på Proxmox. Lavet til pc'en; på telefonen virker det bare.
 | **Nyheder** | Overskrifter og korte tekster uden reklamer | RSS, hentet af serveren (DR og TV 2 som standard) |
 | **LogMyLife** | Din egen vandrette tidslinje, der husker alt, med billeder og filer, og som kan eksporteres | Dine indlæg, Google, Dagbog, FamilyMap, Strava-eksport |
 | **Aktier** | Din beholdning, ugens udvikling, snitkurs, udbytte og resultat pr. år | CSV-udtræk fra Nordnet, som du selv importerer, og kurser fra Yahoo Finance |
+| **Bilregnskab** | Hvad 100 km koster i en elbil, en benzinbil og en dieselbil, dag for dag fra den dag sektionen startede: pumpepriser, strøm time for time med nettarif, og kulden, der får elbilen til at køre kortere. Hver person retter bilerne til sine egne | OK's pumpepriser (offentligt API), Energi Data Service (spotpriser og tariffer), Open-Meteo |
 | **FamilyLog** | Madplanen for de næste 7 dage, månedens forbrug og søgning, kun læsning | FamilyLog 0.7.1 med læsenøgle pr. person. Madplanen er familiens og læses med én nøgle |
 | **Musik** | Husets radio: hvad der spiller, pause med fade, næste, lydstyrke, en playliste lige nu og dens sange, søgning i alle sange med YouTube Music bagved, cast-højttalere og Lyt på denne enhed. Store knapper til en skærm på væggen | Y2KMusicServer på netværket. YouTube kræver, at det er slået til i musikserveren |
 | **Formel 1** | Sæsonens sessioner, ikke noget live | Jolpica |

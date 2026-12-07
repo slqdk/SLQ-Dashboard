@@ -11,6 +11,7 @@ import { useNow } from './core/usePoll'
 import { Overview } from './overview/Overview'
 import { Aktier } from './sections/Aktier'
 import { Cameras } from './sections/Cameras'
+import { Cars } from './sections/Cars'
 import { DkLive } from './sections/DkLive'
 import { LateNight } from './sections/LateNight'
 import { Links } from './sections/Links'
@@ -161,6 +162,7 @@ export function App() {
       {allowed && section?.id === 'news' && <News onAuthLost={lost} />}
       {allowed && section?.id === 'logmylife' && <LogMyLife onAuthLost={lost} />}
       {allowed && section?.id === 'aktier' && <Aktier onAuthLost={lost} />}
+      {allowed && section?.id === 'cars' && <Cars onAuthLost={lost} />}
       {allowed && section?.id === 'familylog' && <FamilyLog user={user} onAuthLost={lost} />}
       {allowed && section?.id === 'music' && <Music onAuthLost={lost} />}
       {allowed && section?.id === 'f1' && <F1 onAuthLost={lost} />}

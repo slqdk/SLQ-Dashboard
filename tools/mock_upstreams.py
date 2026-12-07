@@ -332,8 +332,9 @@ def day_ahead() -> dict:
     return {"records": records}
 
 
-def open_meteo() -> dict:
-    base = now().astimezone(CPH).replace(hour=0, minute=0, second=0, microsecond=0)
+def open_meteo(query: dict | None = None) -> dict:
+    past = int((query or {}).get("past_days", ["0"])[0])
+    base = now().astimezone(CPH).replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=past)
     hours = [base + timedelta(hours=i) for i in range(72)]
     temp = [round(7.5 + 3.2 * math.sin((h.hour - 9) / 24 * 2 * math.pi) - i * .03, 1) for i, h in enumerate(hours)]
     rain = [max(0.0, round(1.4 * math.sin(i / 5) - .55, 1)) for i in range(72)]
@@ -346,11 +347,47 @@ def open_meteo() -> dict:
             "minutely_15": {"time": [q.strftime("%Y-%m-%dT%H:%M") for q in quarters], "precipitation": [0.1 * (i % 5) for i in range(24)],
                             "weather_code": [61] * 24},
             "hourly": {"time": [h.strftime("%Y-%m-%dT%H:%M") for h in hours], "temperature_2m": temp, "precipitation": rain,
-                       "precipitation_probability": [40] * 72, "weather_code": [61 if r else 3 for r in rain]},
+                       "snowfall": [0.0] * 72, "precipitation_probability": [40] * 72, "weather_code": [61 if r else 3 for r in rain]},
             "daily": {"time": [d.strftime("%Y-%m-%d") for d in days], "weather_code": [61] * 3, "temperature_2m_max": [10.2, 9.2, 8.2],
                       "temperature_2m_min": [4.1, 3.1, 2.1], "precipitation_sum": [3.2, 4.2, 5.2], "precipitation_probability_max": [60] * 3,
                       "sunrise": [(d + timedelta(hours=7, minutes=38)).strftime("%Y-%m-%dT%H:%M") for d in days],
                       "sunset": [(d + timedelta(hours=16, minutes=24)).strftime("%Y-%m-%dT%H:%M") for d in days]}}
+
+
+# ---- Bilregnskab: OK's pump prices and the grid's tariffs ----
+
+def ok_fuel() -> dict:
+    stations = [("Eksempelvej", "1", "6000", "Eksempelby", 55.49, 9.47), ("Prøvegade", "12", "7000", "Prøveby", 55.57, 9.75)]
+    return {"items": [{"facility_number": 1000 + i, "street": street, "house_number": number, "postal_code": code, "city": city,
+                       "coordinates": {"latitude": lat, "longitude": lon}, "last_updated_time": stamp(now()),
+                       "prices": [{"product_name": "Blyfri 95", "price": 13.49}, {"product_name": "Svovlfri Diesel", "price": 12.29},
+                                  {"product_name": "Oktan 100", "price": 14.49}]}
+                      for i, (street, number, code, city, lat, lon) in enumerate(stations)]}
+
+
+MOCK_GRID = [("Eksempel Net A/S", "5790000000001", "C", "Nettarif C", (0.09, 0.26, 0.79)),
+             ("Andet Eksempel Net A/S", "5790000000002", "NT-C", "Nettarif C time", (0.04, 0.13, 0.39))]
+
+
+def pricelist(query: dict) -> dict:
+    """DatahubPricelist: the list of household tariffs when asked for columns, otherwise the
+    tariffs' prices hour by hour and Energinet's charges."""
+    year = now().astimezone(CPH).year
+    since, until = f"{year - 1}-10-01T00:00:00", f"{year + 1}-04-01T00:00:00"
+    rows = []
+    for owner, gln, code, note, (night, day, peak) in MOCK_GRID:
+        hours = {f"Price{h + 1}": night if h < 6 else peak if 17 <= h < 21 else day for h in range(24)}
+        rows.append({"ChargeOwner": owner, "GLN_Number": gln, "ChargeType": "D03", "ChargeTypeCode": code, "Note": note,
+                     "ValidFrom": since, "ValidTo": until, **hours})
+        rows.append({"ChargeOwner": owner, "GLN_Number": gln, "ChargeType": "D03", "ChargeTypeCode": f"{code}-P",
+                     "Note": "Nettarif C Produktion", "ValidFrom": since, "ValidTo": until, "Price1": 0.01})
+    for code, note, price in (("40000", "Transmissions nettarif", 0.043), ("41000", "Systemtarif", 0.072), ("EA-001", "Elafgift", 0.008)):
+        rows.append({"ChargeOwner": None, "GLN_Number": "5790000432752", "ChargeType": "D03", "ChargeTypeCode": code, "Note": note,
+                     "ValidFrom": f"{year}-01-01T00:00:00", "ValidTo": f"{year + 1}-01-01T00:00:00", "Price1": price})
+    if "columns" in query:
+        keep = query["columns"][0].split(",")
+        rows = [{k: r.get(k) for k in keep} for r in rows]
+    return {"total": len(rows), "records": rows}
 
 
 def alarms_page(page: int) -> str:
@@ -569,7 +606,7 @@ def family_events(query: dict) -> dict:
 LIVE_HOSTS = {"api.adsb.lol", "api.adsbdb.com", "www.beredskabsinfo.dk", "nominatim.openstreetmap.org", "storage.googleapis.com",
               "www.rejseplanen.dk", "verkehr.autobahn.de", "api.windy.com", "api.rainviewer.com", "opendataapi.dmi.dk", "api.open-meteo.com",
               "niord.dma.dk", "api.energidataservice.dk", "via.ritzau.dk", "davidmegginson.github.io", "aviationweather.gov", "api.tomtom.com",
-              "stream.aisstream.io", "api.planespotters.net", "commons.wikimedia.org"}
+              "stream.aisstream.io", "api.planespotters.net", "commons.wikimedia.org", "mobility-prices.ok.dk"}
 SOCKET_MAGIC = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 
@@ -621,10 +658,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(lightning_data())
             return self._json(dmi(parts[1], parts[3], query))
         if host == "api.open-meteo.com":
-            return self._json(open_meteo())
+            return self._json(open_meteo(query))
+        if host == "mobility-prices.ok.dk":
+            return self._json(ok_fuel())
         if host == "niord.dma.dk":
             return self._json(niord())
         if host == "api.energidataservice.dk":
+            if rest.endswith("DatahubPricelist"):
+                return self._json(pricelist(query))
             return self._json(energy_now() if rest.endswith("PowerSystemRightNow") else day_ahead())
         if host == "via.ritzau.dk":
             return self._text(politi(), "application/rss+xml")

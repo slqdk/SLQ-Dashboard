@@ -16,6 +16,7 @@ Last updated 2026-12-07. Read this before changing anything.
 | Overview, 2026-12-07 | The temperature beside the date and a size larger; the next appointment out of the sentence under it; Nyheder off the overview (its page stays); the Madplan larger. F1, printers, power and links moved under the Madplan, so the cameras have the second column |
 | The map | "Modificeret til den her app": built into the dashboard, not dk-live in a frame, with the API keys entered again in Admin. Only things from the last 6 hours, with a toggle for each layer under Admin → Opsætning → DK live og kortet. Only Denmark and Germany down to Hamburg: no further out and no dragging across Europe |
 | Aktier | A weekly graph of what he holds |
+| Bilregnskab, 2026-12-07 | "Elbil vs benzin vs diesel driftsomkostninger" in its own menu, "taget så mange faktorer i betragtning som vi har adgang til", as "en log dag for dag fra nu af og frem for at følge med i udviklingen". The temperature because "specielt elbiler kører ikke så langt i koldt vejr" |
 | Target | Desktop PCs. Phones only have to work |
 | Platform | A new system of its own, in its own Proxmox container |
 | FamilyLog | The new system reads FamilyLog through an API. It can search, never post |
@@ -62,6 +63,7 @@ section registry, `update.sh`), same as SLQ Hub and FamilyLog.
 | Musik | Built (0.9.0) against Y2KMusicServer 1.2.1's own code, run against a stand-in: what plays, play, pause with a fade, next, volume, a playlist now, cast speakers, and the sound in the browser |
 | Printere | Built. One MQTT connection per printer, read only. Run against `tools/mock_printer.py`, never a real printer |
 | Kameraer | Built. Pictures every 5 seconds, live video in H.264 through the login, go2rtc behind it. Run in Chrome against real go2rtc and an RTSP test source, never a real C200 |
+| Bilregnskab | Built (0.11.0): a row a day from the first day, the costs worked out with each person's cars. Run against stand-ins; the three sources' answers were read from the real services when it was built |
 | Aktier | Works from Nordnet's CSV export, run on a real one: holdings, average cost, dividends and results per year, and the week as one line for all holdings with a sparkline for each. Prices from Yahoo, run on the real holdings: 10 of 11 found |
 
 ### How Printere and Kameraer work
@@ -216,6 +218,40 @@ skip their turns. Nothing is deleted, and who was given it is kept for when it c
 Kalender and FamilyLog still write to LogMyLife while it is off, so it has everything when
 it is turned on. A new install starts with SLQ DL and LogMyLife off.
 
+## Bilregnskab (0.11.0)
+What 100 km costs in an electric, a petrol and a diesel car, day by day from the day the
+section first ran. A row a day (`car_days`) keeps the raw figures: the pump prices seen
+through the day, the mean temperature at home, and the 24 hours' spot prices and charges.
+The costs are worked out when asked for, with the asker's own cars (`model.py`), so a
+corrected car corrects the whole log. Each person has their own cars; until they change
+them, typical ones: 17 kWh and 5.5 and 4.5 l per 100 km in mild weather, 15,000 km a year.
+
+- **Pump prices.** Since 1 January 2026 the fuel companies must publish their pump prices
+  online as they change (the price-marking order; KFST's guidance recommends a JSON API).
+  OK's is open without a key, `mobility-prices.ok.dk/api/v1/fuel-prices`, and its price is
+  the same at all its stations: the median is taken once an hour and averaged over the day.
+  Other companies' APIs can come in when it is known which of them need no key.
+- **Power.** The spot prices are DK live's, so Energi Data Service is not asked again. The
+  charges come from its DatahubPricelist: the household tariff chosen in Admin (the list
+  is every grid company's "Nettarif C" valid now, fetched once a week), Energinet's
+  transmission and system tariffs and the tax on power, 0.8 øre/kWh in 2026–27. The chosen
+  tariff's rows are asked for once a day and kept over a restart. The power company's own
+  addition is a number in Admin. All with 25 % VAT. Two ways to charge, side by side: in
+  the cheapest hours the car is at home (17–07), and at once on coming home at 17, when
+  Tarifmodel 3.0's peak tariff is on. Fixed fees per month do not depend on the kWh and
+  are left out.
+- **Cold.** An electric car goes shorter in winter: FDM measures 20–30 % more consumption.
+  The model adds up to 25 % at −5 °C (15 % with a heat pump), evenly from 15 °C down and on
+  to −15 °C, and 6 % for petrol and diesel. Estimates on FDM's basis, said on the page.
+- **Temperature.** Open-Meteo, the hours of yesterday and today at home, every three hours.
+
+The page shows today's cost per 100 km in each car and the range on a charge, a chart day
+by day, what the logged days cost at the person's km a year and a whole month by month's
+average, the log as a table, the cars, and how it is counted with each source's status. The
+chart's three colours are the dataviz palette's first three slots, checked per theme on its
+panel: below 3:1 on the light panels, so each line has its name at its end and every value
+is in the tables.
+
 ## Not verified
 
 - The Docker image, `proxmox/create-lxc.sh` and the go2rtc image have never run: no
@@ -245,6 +281,7 @@ it is turned on. A new install starts with SLQ DL and LogMyLife off.
   server is the Linux version on git.slq.dk, the code on GitHub the Windows service: the
   broadcast's code was read in both.
 - The Madplan against a real FamilyLog: FamilyLog's own tests on the branch, and a stand-in.
+- Bilregnskab's job against the real sources: OK's API, DatahubPricelist and Open-Meteo answered as the stand-ins do when it was built, but the job itself ran only against those. Which grid company the home has is Søren's to choose in Admin.
 - Search, Spil nu and YouTube against the real music server: built from its controllers and its
   own admin's calls, run against a stand-in. YouTube can ask for a sign-in from a server's
   address; the music server's own settings have the workarounds (cookies, player clients).
@@ -326,3 +363,4 @@ fresh as the last import.
 5. Photos on LogMyLife entries (FamilyLog's `_process`: resized, EXIF stripped)
 6. More SLQ DL facts, above all the 90s story and guests
 7. Bookmark import for Links
+8. Bilregnskab: choose the grid tariff and the power company's addition in Admin, and correct the cars

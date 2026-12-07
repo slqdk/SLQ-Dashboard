@@ -83,12 +83,17 @@ const layers = page.locator('fieldset:has(legend:has-text("DK live")) .toggles i
 check(await layers.count() === 18, 'a toggle for every layer on the map')
 for (const toggle of await layers.all()) await toggle.check()
 const sectionBoxes = page.locator('fieldset:has(legend:text-is("Sektioner")) input[type="checkbox"]')
-check(await sectionBoxes.count() === 12, 'a switch for every section')
+check(await sectionBoxes.count() === 13, 'a switch for every section')
 const offAtFirst = await page.locator('fieldset:has(legend:text-is("Sektioner")) label:has(input:not(:checked))').allTextContents()
 check(offAtFirst.join() === 'LogMyLife,SLQ DL', `the sections off at first: ${offAtFirst.join()}`)
 for (const box of await sectionBoxes.all()) await box.check()
 await page.locator('fieldset:has(legend:text-is("FamilyLog")) input').first().fill(`${MOCK}/familylog`)
 await page.locator('fieldset:has(legend:text-is("Musik")) input').first().fill(`${MOCK}/music`)
+const tariff = 'fieldset:has(legend:text-is("Bilregnskab")) select'
+await page.waitForSelector(`${tariff} option[value="5790000000001|C"]`, { state: 'attached', timeout: 15_000 })
+check(await page.locator(`${tariff} option`).count() === 3, 'the grid tariffs to choose from, household tariffs only')
+await page.selectOption(tariff, '5790000000001|C')
+await page.locator('fieldset:has(legend:text-is("Bilregnskab")) input').fill('4')
 await page.locator('fieldset:has(legend:has-text("DK live")) input[type="password"]').nth(0).fill('mock-ais-key-1')
 await page.locator('fieldset:has(legend:has-text("DK live")) input[type="password"]').nth(1).fill('mock-rejse-key-2')
 await page.locator('fieldset:has(legend:has-text("DK live")) input[type="password"]').nth(2).fill('mock-tomtom-key-3')
@@ -137,6 +142,7 @@ const aktier = page.locator('input[aria-label="mor: Aktier"]')
 check(!(await aktier.isChecked()), 'Aktier is off by default for family')
 check(!(await page.locator('input[aria-label="mor: Kameraer"]').isChecked()), 'Kameraer is off by default for family')
 check(await page.locator('input[aria-label="mor: Musik"]').isChecked(), 'Musik is on by default for family')
+check(await page.locator('input[aria-label="mor: Bilregnskab"]').isChecked(), 'Bilregnskab is on by default for family')
 await page.click('tbody tr:has(th:has-text("soren")) button:has-text("Ret")')
 await page.locator('dialog label:has-text("FamilyLog-læsenøgle") input').fill('flk_mock_soren_1234')
 await page.click('dialog button:has-text("Gem")')
@@ -303,6 +309,35 @@ await page.waitForSelector('dialog:has-text("Live-videoen kører ikke")', { time
 check(await page.locator('dialog .cam-frame img').count() === 1, 'no live video falls back to pictures')
 await page.click('dialog button:has-text("Luk")')
 
+// ---- Bilregnskab: a log day by day, from the pumps, the power prices and the cold -------
+const carCost = (name) => page.textContent(`.cars-tile:has(.cars-name:text-is("${name}")) .cars-cost`)
+for (let tries = 0; tries < 15; tries += 1) {
+  await go('bilregnskab')
+  await page.waitForSelector('.cars-today .cars-cost')
+  if (/\d/.test(await carCost('Elbil'))) break
+  await page.waitForTimeout(1000)                  // the job fetches the tariff Admin chose
+}
+const costs = await page.locator('.cars-tile .cars-cost').allTextContents()
+check(costs.length === 3 && costs.every((c) => /^\d+ kr$/.test(c)), `Bilregnskab shows what 100 km cost today: ${costs.join(', ')}`)
+check((await page.textContent('.cars-cold')).includes('°C'), 'with the day\'s temperature and what the cold does')
+check(await page.locator('.cars-legend li').count() === 4, 'the chart has a legend for the four lines')
+check(await page.locator('.cars-chart svg .cars-dot').count() >= 4, 'and draws every car')
+check(await page.locator('.cars-table tbody tr').count() >= 3, 'the totals and the log day by day')
+check((await page.textContent('.cars-how')).includes('Eksempel Net A/S, Nettarif C'), 'the power price says which tariff it has')
+const petrolBefore = await carCost('Benzin')
+await page.locator('fieldset:has(legend:text-is("Benzinbil")) input').first().fill('9')
+await page.click('button:has-text("Gem bilerne")')
+await page.waitForSelector('text=Gemt. Hele loggen er regnet om.')
+check(await carCost('Benzin') !== petrolBefore, 'a car changed changes the whole log')
+await page.locator('fieldset:has(legend:text-is("Benzinbil")) input').first().fill('99')
+await page.click('button:has-text("Gem bilerne")')
+await page.waitForSelector('.cars-setup .problem:has-text("petrolL skal være mellem 2 og 20.")')
+check(true, 'a consumption out of bounds is refused in words')
+await page.click('button:has-text("Brug typiske biler")')
+await page.waitForSelector('text=Tilbage til typiske biler.')
+check(await carCost('Benzin') === petrolBefore, 'and the typical cars come back')
+await shot('bilregnskab')
+
 await go('aktier')
 await page.click('button:has-text("Importér fra Nordnet")')
 await page.setInputFiles('dialog input[type="file"]', {
@@ -360,6 +395,9 @@ const halves = await page.evaluate(() => {
   }
 })
 check(Object.values(halves).every(Boolean), `the map has the right half, the panels the left with the music at its foot ${JSON.stringify(halves)}`)
+const carBlock = page.locator('.block:has(h2 a:text-is("Bilregnskab"))')
+check(await carBlock.locator('.cars-mix dt').count() === 4 && /\d+ kr/.test(await carBlock.locator('.cars-mix dd').first().textContent()),
+  'Bilregnskab on the overview: 100 km today in each car')
 const fits = await page.evaluate(() => {
   const free = document.querySelector('.map-pane').getBoundingClientRect()
   const box = document.querySelector('.map-background').getBoundingClientRect()

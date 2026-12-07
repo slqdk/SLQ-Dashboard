@@ -60,6 +60,9 @@ DEFAULTS: dict = {
     "go2rtcUrl": "",            # the compose file sets this
     # ---- Aktier ----
     "nordnetMode": "off",       # off | api | csv
+    # ---- Bilregnskab ----
+    "carTariff": "",            # GLN|charge code: the home's grid tariff, from Energi Data Service
+    "carMarkup": 0.0,           # øre/kWh before VAT: the power company's own addition to the spot price
     "nordnetApiKey": "",        # never sent back to the browser
 }
 
@@ -78,6 +81,8 @@ URL_KEYS = {"publicUrl", "familylogUrl", "musicUrl", "go2rtcUrl"}
 TEXT_KEYS = {"googleClientId", "homeName", "photoContact"}
 NORDNET_MODES = ("off", "api", "csv")
 PRICE_AREAS = ("DK1", "DK2")
+CAR_TARIFF = re.compile(r"^(\d{13}\|[^|\s][^|\n]{0,39})?$")
+MAX_MARKUP = 200.0
 DKLIVE_LAYERS = ("flights", "military", "airports", "ships", "flow", "traffic", "trains", "autobahn", "webcams",
                  "alarms", "radar", "forecast", "lightning", "wind", "sealevel", "navwarnings", "interconnect",
                  "energy")
@@ -182,6 +187,19 @@ def _clean(key: str, value):
         if value not in PRICE_AREAS:
             raise Invalid("priceArea skal være DK1 eller DK2.")
         return value
+    if key == "carTariff":
+        value = str(value or "").strip()
+        if not CAR_TARIFF.match(value):
+            raise Invalid("carTariff skal være en tarif fra listen.")
+        return value
+    if key == "carMarkup":
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            raise Invalid("carMarkup skal være et tal.") from None
+        if not 0 <= number <= MAX_MARKUP:
+            raise Invalid(f"carMarkup skal være mellem 0 og {MAX_MARKUP:g} øre/kWh.")
+        return number
     if key == "nordnetMode":
         if value not in NORDNET_MODES:
             raise Invalid("nordnetMode skal være off, api eller csv.")

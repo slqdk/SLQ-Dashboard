@@ -1,10 +1,11 @@
 import { lazy, Suspense, useRef } from 'react'
-import { clock, dayKey, dayName, kr, longDate, since, until, whole } from '../core/format'
+import { clock, dayKey, dayName, kr, longDate, one, since, until, whole } from '../core/format'
 import { hrefOf } from '../core/routes'
 import { useNow, usePoll } from '../core/usePoll'
 import type { Overview as Data, User } from '../core/types'
 import { DayBand } from './DayBand'
 import { CameraFrame } from '../sections/Cameras'
+import { LineKey } from '../sections/Cars'
 import { factWhen, MonologueList } from '../sections/LateNight'
 import { MadplanDays } from '../sections/Madplan'
 import { MusicBar } from '../sections/Music'
@@ -51,6 +52,7 @@ function digest(data: Data | null, now: Date): string {
 const LiveMap = lazy(() => import('../map/LiveMap').catch(() => ({ default: () => null })))
 
 const megawatt = (value: number | null | undefined) => (value != null ? `${whole(value)} MW` : '–')
+const carKr = (value: number | null | undefined) => (value != null ? `${whole(value)} kr` : '–')
 
 export function Overview({ user, theme, onAuthLost }: { user: User; theme: string; onAuthLost: () => void }) {
   const now = useNow(1000)
@@ -198,6 +200,26 @@ export function Overview({ user, theme, onAuthLost }: { user: User; theme: strin
                 </Block>
               )}
 
+              {b.cars && (
+                <Block id="cars" title="Bilregnskab">
+                  {b.cars.day ? (
+                    <>
+                      <dl className="mix cars-mix">
+                        <dt><LineKey car="ev" />Elbil</dt><dd>{carKr(b.cars.ev)}</dd>
+                        <dt><LineKey car="evArrival" />Elbil, lader kl. 17</dt><dd>{carKr(b.cars.evArrival)}</dd>
+                        <dt><LineKey car="petrol" />Benzin</dt><dd>{carKr(b.cars.petrol)}</dd>
+                        <dt><LineKey car="diesel" />Diesel</dt><dd>{carKr(b.cars.diesel)}</dd>
+                      </dl>
+                      <p className="note">
+                        Pr. 100 km {dayName(b.cars.day, now).toLowerCase()}
+                        {b.cars.temp != null && `, ${one(b.cars.temp)} °C`}.
+                        {b.cars.rangeKm != null && b.cars.mildRangeKm != null && (b.cars.evCold ?? 0) > 0.005 &&
+                          ` Elbilen kører ${whole(b.cars.rangeKm)} km på en opladning, ${whole(b.cars.mildRangeKm)} km i mildt vejr.`}
+                      </p>
+                    </>
+                  ) : <p className="empty">Loggen starter, når priserne er hentet.</p>}
+                </Block>
+              )}
             </div>
 
             {b.aktier && (

@@ -23,6 +23,9 @@
 
 /* ---- Windows 7 ---- */
 :root[data-theme='win7'] {
+  --car-ev: #257de0;
+  --car-petrol: #f47230;
+  --car-diesel: #00b894;
   --ground: #2f6ea8;
   --page: #f3f6fa;
   --panel: #ffffff;
@@ -135,6 +138,9 @@
 
 /* ---- Windows XP ---- */
 :root[data-theme='winxp'] {
+  --car-ev: #257de0;
+  --car-petrol: #f47230;
+  --car-diesel: #00b894;
   --ground: #3a6ea5;
   --page: #ece9d8;
   --panel: #f7f6ef;
@@ -248,6 +254,9 @@
 
 /* ---- Windows 2000 ---- */
 :root[data-theme='win2k'] {
+  --car-ev: #257de0;
+  --car-petrol: #f47230;
+  --car-diesel: #00b894;
   --ground: #3a6ea5;
   --page: #d4d0c8;
   --panel: #d4d0c8;
@@ -394,6 +403,9 @@
 }
 
 :root[data-theme='vs-blue'] {
+  --car-ev: #257de0;
+  --car-petrol: #f47230;
+  --car-diesel: #00b894;
   --ground: #293955;
   --page: #f5f6fa;
   --panel: #ffffff;
@@ -472,6 +484,9 @@
 :root[data-theme='vs-blue'] .block:focus-within > h2 { background: #fff29d; color: #000000; }
 
 :root[data-theme='vs-dark'] {
+  --car-ev: #338ced;
+  --car-petrol: #e76624;
+  --car-diesel: #00a888;
   --ground: #2d2d30;
   --page: #1e1e1e;
   --panel: #252526;
@@ -546,6 +561,9 @@
 }
 
 :root[data-theme='vs-light'] {
+  --car-ev: #257de0;
+  --car-petrol: #f47230;
+  --car-diesel: #00b894;
   --ground: #eeeef2;
   --page: #ffffff;
   --panel: #f7f7f9;

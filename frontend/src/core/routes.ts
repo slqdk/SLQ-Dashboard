@@ -6,6 +6,7 @@ export const SECTIONS: { id: string; path: string; title: string }[] = [
   { id: 'news', path: 'nyheder', title: 'Nyheder' },
   { id: 'logmylife', path: 'logmylife', title: 'LogMyLife' },
   { id: 'aktier', path: 'aktier', title: 'Aktier' },
+  { id: 'cars', path: 'bilregnskab', title: 'Bilregnskab' },
   { id: 'familylog', path: 'familylog', title: 'FamilyLog' },
   { id: 'music', path: 'musik', title: 'Musik' },
   { id: 'f1', path: 'formel-1', title: 'Formel 1' },
