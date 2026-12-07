@@ -546,7 +546,7 @@ def test_a_person_without_okonomi_still_syncs(client, monkeypatch):
     assert out["month"] is None and out["error"] == ""
 
 
-def test_overview_shows_the_month_without_calling_familylog(client, monkeypatch):
+def test_the_month_is_on_the_page_not_the_overview(client, monkeypatch):
     from app.sections.familylog import client as fl
     uid = _me(client)
     monkeypatch.setattr(fl, "get", _FakeFamilyLog([]))
@@ -556,7 +556,9 @@ def test_overview_shows_the_month_without_calling_familylog(client, monkeypatch)
         raise AssertionError("the overview must not call an upstream")
 
     monkeypatch.setattr(fl, "get", nope)
-    assert client.get("/api/overview").json()["blocks"]["familylog"]["month"]["spent"] == 1234.5
+    block = client.get("/api/overview").json()["blocks"]["familylog"]
+    assert set(block) == {"address", "connected", "madplan"}
+    assert client.get("/api/s/familylog/state").json()["month"]["spent"] == 1234.5
 
 
 def test_search_skips_okonomi_when_the_person_has_none(client, monkeypatch):

@@ -278,7 +278,10 @@ def state(user_id: int) -> dict:
 
 
 def overview(me: dict) -> dict:
-    return state(me["id"])
+    """The Madplan only: the month's spending is on the FamilyLog page, not the overview
+    (Søren, December 2026)."""
+    s = settings.load()
+    return {"address": bool(s.get("familylogUrl")), "connected": bool(key_hint(me["id"])), "madplan": madplan()}
 
 
 def setup_status() -> dict:

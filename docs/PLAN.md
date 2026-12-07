@@ -11,6 +11,8 @@ Last updated 2026-12-06. Read this before changing anything.
 | SLQ DL and LogMyLife | "Fjern David Letterman og LogMyLife for nu": turned off in Admin → Opsætning → Sektioner, not deleted. They come back with a tick |
 | Musik | Control of his music server (Y2KMusicServer, "radio knak"): choose a playlist to hear now, and it fades over to it. A popup from a bar at the bottom. Cast speakers chosen from the dashboard, and "Lyt på denne enhed" as a switch among them |
 | Madplan | FamilyLog's dinner plan for the next 7 days, on one of the pages: it is on the FamilyLog page and on the overview |
+| FamilyLog on the overview | Only the Madplan. The month's spending went on 2026-12-07 ("Fjern den her fra oversigten") and is on the FamilyLog page |
+| Overview, 2026-12-07 | The temperature beside the date and a size larger; the next appointment out of the sentence under it; Nyheder off the overview (its page stays); the Madplan larger. F1, printers, power and links moved under the Madplan, so the cameras have the second column |
 | The map | "Modificeret til den her app": built into the dashboard, not dk-live in a frame, with the API keys entered again in Admin. Only things from the last 6 hours, with a toggle for each layer under Admin → Opsætning → DK live og kortet. Only Denmark and Germany down to Hamburg: no further out and no dragging across Europe |
 | Aktier | A weekly graph of what he holds |
 | Target | Desktop PCs. Phones only have to work |

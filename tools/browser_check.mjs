@@ -336,7 +336,7 @@ await shot('familylog')
 // ---- the overview ------------------------------------------------------------------
 await go('')
 await page.waitForSelector('.band svg')
-await page.waitForSelector('.block:has-text("Nyheder") .headlines li')
+await page.waitForSelector('.madplan-block li.today')
 await page.waitForFunction(() => window.slqMap?.getSource('flights'), null, { timeout: 45_000 })
 check(true, 'the map is in the dashboard itself')
 check(await page.locator('iframe').count() === 0, 'and no longer a frame')
@@ -468,9 +468,13 @@ check(scrolled, 'the panels scroll on their own, the map stays')
 await page.evaluate(() => { document.querySelector('.panels-scroll').scrollTop = 0 })
 await page.waitForSelector('.block:has-text("Aktier") .week-chart svg path.week-line')
 check(await page.locator('.block:has-text("Aktier") .week-list li').count() === 2, 'the week of the holdings on the overview')
-for (const title of ['Madplan', 'Nyheder', 'SLQ DL', 'Formel 1', 'LogMyLife', 'Links', 'Aktier', 'FamilyLog', 'Printere', 'Kameraer']) {
+for (const title of ['Madplan', 'SLQ DL', 'Formel 1', 'LogMyLife', 'Links', 'Aktier', 'Printere', 'Kameraer']) {
   check(await page.locator(`.block h2:has-text("${title}")`).count() === 1, `overview has ${title}`)
 }
+check(await page.locator('.block h2:text-is("FamilyLog")').count() === 0, 'the month from FamilyLog is on its page, not the overview')
+check(await page.locator('.block h2:text-is("Nyheder")').count() === 0, 'and the news are on theirs')
+check(/^-?\d+°$/.test(await page.textContent('.hero-title .hero-temp')), 'the temperature stands beside the date')
+check(!(await page.textContent('.digest')).includes('Næste aftale'), 'and the sentence under it leaves out the next appointment')
 check((await page.textContent('.madplan-block li.today')).includes(`I aften${tonight}`), 'the Madplan block starts with tonight')
 check(await page.locator('.madplan-block li').count() === 7, 'and has the week ahead')
 check(/\d\d:\d\d/.test(await page.textContent('.hero-clock time')), 'the clock shows')
@@ -547,7 +551,7 @@ await page.click('button:has-text("Gem opsætning")')
 await page.waitForSelector('.nav nav a:text-is("SLQ DL")', { state: 'detached' })
 check(await page.locator('legend:text-is("SLQ DL")').count() === 0, 'a section turned off leaves the bar and the setup page')
 await go('')
-await page.waitForSelector('.block h2:has-text("Nyheder")')
+await page.waitForSelector('.block h2:has-text("Madplan")')
 check(await page.locator('.block h2:has-text("SLQ DL")').count() === 0, 'and the overview')
 
 // ---- themes -------------------------------------------------------------------------

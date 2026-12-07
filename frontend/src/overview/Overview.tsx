@@ -1,5 +1,5 @@
 import { lazy, Suspense, useRef } from 'react'
-import { ago, clock, dayKey, dayName, kr, longDate, monthName, since, until, whole } from '../core/format'
+import { clock, dayKey, dayName, kr, longDate, since, until, whole } from '../core/format'
 import { hrefOf } from '../core/routes'
 import { useNow, usePoll } from '../core/usePoll'
 import type { Overview as Data, User } from '../core/types'
@@ -29,10 +29,6 @@ function digest(data: Data | null, now: Date): string {
   if (!data) return ''
   const b = data.blocks
   const parts: string[] = []
-  const w = b.dklive?.weather
-  if (w?.temp != null) parts.push(`${whole(w.temp)}° og ${w.text || 'ukendt vejr'}${b.dklive?.home ? ` i ${b.dklive.home}` : ''}.`)
-  const next = b.calendar?.events.find((e) => !e.allDay && new Date(e.start) > now)
-  if (next) parts.push(`Næste aftale er ${next.title}, ${dayName(next.day, now).toLowerCase()} kl. ${clock(next.start)}.`)
   const dinner = b.familylog?.madplan?.days.find((d) => d.day === dayKey(now))?.dish
   if (dinner) parts.push(`Til aftensmad: ${dinner}.`)
   const p = b.dklive?.layers.includes('energy') ? b.dklive.power : null
@@ -64,6 +60,7 @@ export function Overview({ user, theme, onAuthLost }: { user: User; theme: strin
   const today = b.latenight?.exact ?? []
   const dlFacts = today.length ? today : b.latenight?.near ?? []
   const power = b.dklive?.layers.includes('energy') ? b.dklive.power : null
+  const weather = b.dklive?.weather
 
   return (
     <main className={b.dklive ? 'overview' : 'overview solo'}>
@@ -71,7 +68,15 @@ export function Overview({ user, theme, onAuthLost }: { user: User; theme: strin
         <div className="panels-scroll">
           <header className="hero">
             <div className="hero-date">
-              <h1>{longDate(now)}</h1>
+              <div className="hero-title">
+                <h1>{longDate(now)}</h1>
+                {weather?.temp != null && (
+                  <p className="hero-weather">
+                    <span className="hero-temp">{whole(weather.temp)}°</span>
+                    {' '}og {weather.text || 'ukendt vejr'}{b.dklive?.home ? ` i ${b.dklive.home}` : ''}
+                  </p>
+                )}
+              </div>
               <p className="digest">{digest(data, now) || `Velkommen, ${user.name || user.username}.`}</p>
               {error && <p className="problem">{error}</p>}
             </div>
@@ -87,21 +92,6 @@ export function Overview({ user, theme, onAuthLost }: { user: User; theme: strin
               {b.familylog && (
                 <Block id="familylog" title="Madplan" className="madplan-block">
                   <MadplanDays state={b.familylog} now={now} />
-                </Block>
-              )}
-
-              {b.news && (
-                <Block id="news" title="Nyheder">
-                  {b.news.items.length ? (
-                    <ul className="headlines">
-                      {b.news.items.map((n) => (
-                        <li key={n.url}>
-                          <a href={n.url} target="_blank" rel="noreferrer noopener">{n.title}</a>
-                          <span className="meta">{n.source}{n.at ? `, ${ago(n.at, now.getTime())}` : ''}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : <p className="empty">Henter nyheder.</p>}
                 </Block>
               )}
 
@@ -142,34 +132,6 @@ export function Overview({ user, theme, onAuthLost }: { user: User; theme: strin
                     </ul>
                   ) : <p className="empty">Tidslinjen er tom. <a href={hrefOf('logmylife')}>Skriv det første indlæg</a>.</p>}
                   {b.logmylife.total > 0 && <p className="note">{whole(b.logmylife.total)} begivenheder i alt</p>}
-                </Block>
-              )}
-
-              {b.familylog && (
-                <Block id="familylog" title="FamilyLog">
-                  {b.familylog.month ? (
-                    <>
-                      <p className="fl-spent">{whole(b.familylog.month.spent)} kr</p>
-                      <p className="note">brugt i {monthName(now)}</p>
-                    </>
-                  ) : (
-                    <p className="empty">{b.familylog.connected ? 'Forbundet, kun læsning.' : 'Mangler læsenøgle.'}</p>
-                  )}
-                </Block>
-              )}
-            </div>
-
-            <div className="tile-column">
-              {!!b.cameras?.cameras.length && (
-                <Block id="cameras" title="Kameraer">
-                  <div className="cameras small">
-                    {b.cameras.cameras.map((c) => (
-                      <a key={c.id} className="cam" href={hrefOf('cameras')}>
-                        <CameraFrame camera={c} seconds={CAMERA_SECONDS} />
-                        <span>{c.name}</span>
-                      </a>
-                    ))}
-                  </div>
                 </Block>
               )}
 
@@ -220,6 +182,22 @@ export function Overview({ user, theme, onAuthLost }: { user: User; theme: strin
                   </ul>
                 </Block>
               )}
+            </div>
+
+            <div className="tile-column">
+              {!!b.cameras?.cameras.length && (
+                <Block id="cameras" title="Kameraer">
+                  <div className="cameras small">
+                    {b.cameras.cameras.map((c) => (
+                      <a key={c.id} className="cam" href={hrefOf('cameras')}>
+                        <CameraFrame camera={c} seconds={CAMERA_SECONDS} />
+                        <span>{c.name}</span>
+                      </a>
+                    ))}
+                  </div>
+                </Block>
+              )}
+
             </div>
 
             {b.aktier && (
