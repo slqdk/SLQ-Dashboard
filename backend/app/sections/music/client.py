@@ -17,7 +17,7 @@ What is used, all of it from the server's own phone page (/DJAdmin) and cast pan
 * GET  /api/admin/cast/status   the speakers it remembers, without touching the net
 * POST /api/admin/cast/{id}/play and /stop. Looking for new speakers and allowing them is
                                 the server's own admin's, under Cast
-* GET  /api/albumart?trackId=   the picture in a track's tags
+* GET  /api/albumart?trackId=   the picture in a track's tags; made small here and kept
 * GET  /stream?format=mp3       the broadcast, for "Lyt på denne enhed": passed through
                                 behind the dashboard's login, so a phone outside the
                                 house hears it too
@@ -36,9 +36,11 @@ words, which go as a query parameter.
 """
 from __future__ import annotations
 
+import io
+import re
 import threading
 import time
-import re
+from collections import OrderedDict
 from typing import AsyncIterator
 from urllib.parse import quote
 
@@ -51,6 +53,9 @@ CAST_TIMEOUT = 25.0             # starting a speaker connects to it and launches
 FRESH_SECONDS = 2.5             # a page asking within this gets what is already here
 STREAM_STALL = 30.0             # seconds without a byte: the broadcast has stopped
 MAX_ART_BYTES = 5_000_000
+ART_SIZES = (96, 128, 256)      # the page asks for one: a song's line, the bar and the head, larger
+ART_KEEP = 800                  # small pictures kept in memory, a few kB each
+ART_SECONDS = 24 * 3600
 ART_TYPES = {"image/jpeg", "image/jpg", "image/png", "image/gif", "image/webp", "image/bmp"}   # no SVG: it can carry script
 MAX_PLAYLISTS = 50
 SEARCH_TAKE = 40                # songs per search; more means more words
@@ -97,6 +102,7 @@ def reset() -> None:
     _failing = False
     _fetches.clear()
     _asked.clear()
+    _art.clear()
 
 
 def base() -> str:
@@ -515,8 +521,14 @@ def youtube_jobs() -> dict:
     return {"fetches": fetches, "downloads": downloads}
 
 
-def art(track_id: int) -> tuple[bytes, str] | None:
-    """The track's picture, or None when it has none."""
+# ---- pictures --------------------------------------------------------------------
+
+_art_lock = threading.Lock()
+_art: OrderedDict = OrderedDict()       # (track id, size) -> (when, (bytes, type) | None)
+
+
+def _picture(track_id: int) -> tuple[bytes, str] | None:
+    """The picture in the track's tags, as the server has it, or None."""
     r = _call("GET", f"/api/albumart?trackId={int(track_id)}")
     if r.status_code != 200:
         return None
@@ -524,3 +536,44 @@ def art(track_id: int) -> tuple[bytes, str] | None:
     if kind not in ART_TYPES or len(r.content) > MAX_ART_BYTES:
         return None
     return r.content, kind
+
+
+def _shrink(content: bytes, px: int) -> bytes | None:
+    """A cover of some hundred kB as a JPEG of a few kB, the size the page shows it."""
+    from PIL import Image, ImageOps, UnidentifiedImageError
+    try:
+        with Image.open(io.BytesIO(content)) as img:
+            img.draft("RGB", (px * 2, px * 2))          # a JPEG is decoded at a smaller scale
+            pic = ImageOps.exif_transpose(img).convert("RGB")
+            pic.thumbnail((px, px), Image.LANCZOS)
+            out = io.BytesIO()
+            pic.save(out, "JPEG", quality=85, optimize=True)
+            return out.getvalue()
+    except (UnidentifiedImageError, OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        return None
+
+
+def art(track_id: int, size: int | None = None) -> tuple[bytes, str] | None:
+    """The track's picture, or None when it has none. With a size it is made that small and
+    kept, a song without a picture too, so a list of songs asks the server once a day."""
+    tid = _track_id(track_id)
+    if size is None:
+        return _picture(tid)
+    if size not in ART_SIZES:
+        raise ValueError("Ukendt billedstørrelse.")
+    key = (tid, size)
+    with _art_lock:
+        hit = _art.get(key)
+        if hit and time.time() - hit[0] < ART_SECONDS:
+            _art.move_to_end(key)
+            return hit[1]
+    found = _picture(tid)
+    if found:
+        small = _shrink(found[0], size)
+        found = (small, "image/jpeg") if small else None
+    with _art_lock:
+        _art[key] = (time.time(), found)
+        _art.move_to_end(key)
+        while len(_art) > ART_KEEP:
+            _art.popitem(last=False)
+    return found

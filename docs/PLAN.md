@@ -10,7 +10,7 @@ Last updated 2026-12-06. Read this before changing anything.
 | Overview, from 2026-12-06 | "Kortet med dklive skal fylde hele den ene side (50%)": the map has the right half at full height, to drag, zoom and click. The rest is in the left half, "sektioneret": date, clock and Dagsbåndet on top, then the sections in two columns, which scroll. The music bar at the bottom of the left half. No Kalender or DK live blocks: the band carries the calendar, the map carries DK live. (From 2026-11-06 to 0.9.0 the map was the background with everything on top of it) |
 | SLQ DL and LogMyLife | "Fjern David Letterman og LogMyLife for nu": turned off in Admin → Opsætning → Sektioner, not deleted. They come back with a tick |
 | Musik | Control of his music server (Y2KMusicServer, "radio knak"): choose a playlist to hear now, and it fades over to it. A popup from a bar at the bottom. Cast speakers chosen from the dashboard, and "Lyt på denne enhed" as a switch among them |
-| Musik, 2026-12-07 | On the wall screen: bigger buttons, "det er for nemt at trykke forkert". In the popup the search at the top and the speakers at the bottom, with bigger buttons. The chosen playlist's songs to scroll through, only when a playlist is chosen by hand. Search all songs, and YouTube Music when the library does not have it, to download or play at once. Then "det i de røde felter fylder alt for meget": what plays is one row, and the queue a line per song, three of them. No "Søg efter højttalere": that is the music server's admin. Luk at the top, and the popup closes itself after an hour nobody touched it. The popup never scrolls; its lists do, by finger or wheel (on a phone it scrolls, as there is no room) |
+| Musik, 2026-12-07 | On the wall screen: bigger buttons, "det er for nemt at trykke forkert". In the popup the search at the top and the speakers at the bottom, with bigger buttons. The chosen playlist's songs to scroll through, only when a playlist is chosen by hand. Search all songs, and YouTube Music when the library does not have it, to download or play at once. Then "det i de røde felter fylder alt for meget": what plays is one row, and the queue a line per song, three of them. No "Søg efter højttalere": that is the music server's admin. Luk at the top, and the popup closes itself after an hour nobody touched it. The popup never scrolls; its lists do, by finger or wheel (on a phone it scrolls, as there is no room). Every song in a list has its cover |
 | Madplan | FamilyLog's dinner plan for the next 7 days, on one of the pages: it is on the FamilyLog page and on the overview |
 | FamilyLog on the overview | Only the Madplan. The month's spending went on 2026-12-07 ("Fjern den her fra oversigten") and is on the FamilyLog page |
 | Overview, 2026-12-07 | The temperature beside the date and a size larger; the next appointment out of the sentence under it; Nyheder off the overview (its page stays); the Madplan larger. F1, printers, power and links moved under the Madplan, so the cameras have the second column |
@@ -160,6 +160,11 @@ it used, which the page shows. A playlist chosen by hand shows its songs in its 
 so they do not. "Spil nu" does what the server's own admin calls Play now: cue the song on
 deck B and crossfade while the music plays, or load it and start when it is quiet, a fading
 pause lifted first. "Som næste" puts it in the queue before the schedule's next song.
+
+Every song in a list shows its cover. A cover in a file's tags can be a few MB, so the
+dashboard asks the server for it once, makes it as small as the page shows it (96, 128 or
+256 px) and keeps it in memory for a day, a song without a cover too: a list of fifty songs
+costs the server fifty questions a day, and the wall screen a few kB a song.
 
 YouTube Music is the server's own feature (yt-dlp on the server, switched on in its Settings
 under Integrations); the dashboard only passes the words on and the chosen video id back.

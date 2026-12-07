@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../core/api'
 import { listen, useListening } from '../core/listen'
-import type { MusicFound, MusicPlaylistSongs, MusicSong, MusicState, MusicTrack, MusicTube, MusicTubeJobs } from '../core/types'
+import type { MusicFound, MusicPlaylistSongs, MusicSong, MusicState, MusicTube, MusicTubeJobs } from '../core/types'
 import { useNow, usePoll } from '../core/usePoll'
 import { Dialog, SectionHead } from './common'
 
@@ -19,6 +19,7 @@ const TUBE_WAIT_MS = 1000         // YouTube by itself, when the library has not
 const JOBS_EVERY_MS = 2500
 const FOLLOWED = ['queued', 'downloading', 'indexing']
 const UPCOMING = 3                // songs shown as next in the queue
+const SONG_ART = 48               // a song's cover in a list, in CSS pixels
 const CLOSE_AFTER_MS = 60 * 60_000  // the popup closes itself after an hour nobody touched it
 const TOUCHES = ['pointerdown', 'keydown', 'wheel'] as const
 
@@ -218,12 +219,17 @@ const Icon = ({ d, size = 20 }: { d: string; size?: number }) => (
   <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true"><path d={d} fill="currentColor" /></svg>
 )
 
-function Art({ track, size }: { track: MusicTrack | null | undefined; size: number }) {
+/** A song's cover, made small on the dashboard (`ask` is the pixels it is made at, twice the
+ *  size shown for a sharp screen), or a note when the song has none. */
+function Art({ id, size, ask, lazy }: { id: number | null | undefined; size: number; ask: 96 | 128 | 256; lazy?: boolean }) {
   const [missing, setMissing] = useState<number | null>(null)
-  if (!track || missing === track.id) {
+  if (id == null || missing === id) {
     return <span className="music-art none" style={{ width: size, height: size }}><Icon d={NOTE} size={Math.round(size / 2)} /></span>
   }
-  return <img className="music-art" src={`${API}/art/${track.id}`} alt="" width={size} height={size} onError={() => setMissing(track.id)} />
+  return (
+    <img className="music-art" src={`${API}/art/${id}?size=${ask}`} alt="" width={size} height={size}
+      loading={lazy ? 'lazy' : undefined} decoding="async" onError={() => setMissing(id)} />
+  )
 }
 
 function NowPlaying({ state, now, from }: { state: MusicState | null; now: number; from?: string }) {
@@ -297,6 +303,7 @@ function SongRow({ song, music, queued, onNext }: { song: MusicSong; music: Musi
   const playing = music.state?.track?.id === song.id
   return (
     <li className={playing ? 'music-song playing' : 'music-song'}>
+      <Art id={song.id} size={SONG_ART} ask={96} lazy />
       <span className="music-song-text">
         <span className="music-song-title">{song.title || 'Uden titel'}</span>
         <span className="meta">{[song.artist, song.duration ? minutes(song.duration) : '', playing ? 'spiller nu' : ''].filter(Boolean).join(', ')}</span>
@@ -333,6 +340,7 @@ function TubeRow({ tube, search, music }: { tube: MusicTube; search: Search; mus
   const downloading = !!download && download.state !== 'failed' && download.state !== 'cancelled'
   return (
     <li className="music-song">
+      <Art id={null} size={SONG_ART} ask={96} />
       <span className="music-song-text">
         <span className="music-song-title">{tube.title || 'Uden titel'}</span>
         <span className="meta">{[tube.artist, tube.duration ? minutes(tube.duration) : ''].filter(Boolean).join(', ')}</span>
@@ -522,7 +530,7 @@ export function MusicPanel({ music, onClose }: { music: Music; onClose?: () => v
       {/* One row: the speakers below say where it plays, so the head need not (Søren: the
           head and the queue took too much room) */}
       <div className="music-head">
-        <Art track={s?.track} size={64} />
+        <Art id={s?.track?.id} size={64} ask={128} />
         <NowPlaying state={s} now={now} from={s ? lower(playingFrom(s)) : ''} />
         <Transport music={music} />
         <Volume music={music} />
@@ -566,7 +574,7 @@ export function MusicBar({ start, onAuthLost }: { start: MusicState | undefined;
   const where = heardOn(s, here.on)
   return (
     <section className="music-bar" aria-label="Musik">
-      <Art track={s?.track} size={56} />
+      <Art id={s?.track?.id} size={56} ask={128} />
       <NowPlaying state={s} now={now} />
       <Transport music={music} />
       {music.problem && !open

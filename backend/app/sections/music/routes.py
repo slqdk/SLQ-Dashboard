@@ -122,9 +122,11 @@ async def stream():
 
 
 @router.get("/art/{track_id}")
-def art(track_id: int):
+def art(track_id: int, size: int | None = None):
     try:
-        found = client.art(track_id)
+        found = client.art(track_id, size)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
     except client.Unavailable as exc:
         raise HTTPException(502, str(exc))
     if found is None:

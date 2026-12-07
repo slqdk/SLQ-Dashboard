@@ -522,6 +522,11 @@ const chosen = await page.evaluate(() => {
   return { songs: list.children.length, scrolls: list.scrollHeight > list.clientHeight }
 })
 check(chosen.songs === 30 && chosen.scrolls, `the chosen playlist's songs, to scroll through: ${JSON.stringify(chosen)}`)
+await page.waitForFunction(() => [...document.querySelectorAll('dialog .music-chosen img.music-art')].some((i) => i.naturalWidth > 0))
+check(await page.evaluate(() => {
+  const covers = [...document.querySelectorAll('dialog .music-chosen .music-songs li')].map((li) => li.querySelector('.music-art'))
+  return covers.every(Boolean) && covers.some((c) => c.tagName === 'IMG' && c.src.endsWith('?size=96'))
+}), 'every song has its cover, made small, or a note when it has none')
 await page.click('dialog .music-chosen li:has(.music-song-title:text-is("Festsang 3")) button:text-is("Som næste")')
 await page.waitForSelector('dialog .music-chosen li:has(.music-song-title:text-is("Festsang 3")) button:text-is("I køen")')
 check(true, 'a song from it put next in the queue')

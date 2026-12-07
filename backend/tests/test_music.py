@@ -496,3 +496,41 @@ def test_no_other_youtube_id_reaches_the_server(client, music, video):
     assert client.post(f"/api/s/music/youtube/{video}/play").status_code in (400, 404, 405)
     assert client.post(f"/api/s/music/youtube/{video}/download").status_code in (400, 404, 405)
     assert not music.paths()
+
+
+# ---- the songs' pictures ---------------------------------------------------------
+
+def _cover(px=600) -> bytes:
+    import io
+    from PIL import Image
+    out = io.BytesIO()
+    Image.new("RGB", (px, px), (200, 40, 40)).save(out, "JPEG")
+    return out.getvalue()
+
+
+def test_a_songs_picture_is_made_small_and_kept(client, music):
+    import io
+    from PIL import Image
+    music.answers["/api/albumart?trackId=7"] = httpx.Response(200, headers={"content-type": "image/jpeg"}, content=_cover())
+    r = client.get("/api/s/music/art/7", params={"size": 96})
+    assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
+    assert Image.open(io.BytesIO(r.content)).size == (96, 96) and len(r.content) < 10_000
+    assert client.get("/api/s/music/art/7", params={"size": 96}).content == r.content
+    assert [p for _m, p, _b in music.calls].count("/api/albumart?trackId=7") == 1
+
+
+def test_a_song_without_a_picture_is_asked_about_once(client, music):
+    for _ in range(3):
+        assert client.get("/api/s/music/art/8", params={"size": 96}).status_code == 404
+    assert [p for _m, p, _b in music.calls].count("/api/albumart?trackId=8") == 1
+
+
+@pytest.mark.parametrize("size", ["55", "4000", "abc"])
+def test_a_picture_comes_only_in_the_pages_sizes(client, music, size):
+    assert client.get("/api/s/music/art/7", params={"size": size}).status_code in (400, 422)
+    assert not music.calls
+
+
+def test_a_broken_picture_is_none(client, music):
+    music.answers["/api/albumart?trackId=7"] = httpx.Response(200, headers={"content-type": "image/jpeg"}, content=b"\xff\xd8 not a jpeg")
+    assert client.get("/api/s/music/art/7", params={"size": 128}).status_code == 404

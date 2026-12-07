@@ -696,7 +696,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"enabled": True, "showOnListener": False, "volume": 0.5, "streamUrl": "http://192.0.2.10:8765/stream",
                                "streamUrlOverride": None, "detectedIp": "192.0.2.10", "devices": cast_devices()})
         if path == "/music/api/albumart":
-            if query.get("trackId") == ["101"]:
+            if int(query.get("trackId", ["0"])[0] or 0) % 2:      # every other song has a cover
                 return self._send(CAMERA_PICTURE, "image/jpeg")
             return self._json({"error": "no art"}, 404)
         if path == "/music/stream":
