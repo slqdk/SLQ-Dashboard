@@ -9,10 +9,10 @@ const day = (date: string, ev: number | null): CarDay => ({
 })
 
 const profile: CarProfile = {
-  kmPerYear: 15000, evName: 'Skoda Enyaq 85', evModel: '', evKwh: 17, evBattery: 77, evHeatPump: true, evFixed: 0,
-  ev2On: true, ev2Name: 'Volkswagen ID.3 Pro S Performance', ev2Model: '', ev2Kwh: 15, ev2Battery: 77, ev2HeatPump: false,
-  ev2Fixed: 0, chargerKw: 11, chargeLoss: 10, homeShare: 90, publicPrice: 3.5, petrolName: 'Benzinbil', petrolKmL: 18,
-  petrolFixed: 0, dieselName: 'Dieselbil', dieselKmL: 22, dieselFixed: 0,
+  evName: 'Skoda Enyaq 85', evModel: '', evKm: 15000, evKwh: 17, evBattery: 77, evHeatPump: true, evFixed: 0,
+  ev2On: true, ev2Name: 'Volkswagen ID.3 Pro S Performance', ev2Model: '', ev2Km: 15000, ev2Kwh: 15, ev2Battery: 77,
+  ev2HeatPump: false, ev2Fixed: 0, chargerKw: 11, chargeLoss: 10, homeShare: 90, publicPrice: 3.5, petrolName: 'Benzinbil',
+  petrolKm: 15000, petrolKmL: 18, petrolFixed: 0, dieselName: 'Dieselbil', dieselKm: 15000, dieselKmL: 22, dieselFixed: 0,
 }
 
 describe('the chart of the log', () => {

@@ -341,10 +341,12 @@ export interface MusicTubeJobs {
 
 /** Bilregnskab: one person's cars. The electric cars' kWh are per 100 km, the others' km per
  *  litre, all in mild weather. A model id is Open EV Data's, when the car was chosen from its list. */
+/** A person's cars. Each is driven its own km a year, and its fixed costs (kr a year) are
+ *  spread on them. */
 export interface CarProfile {
-  kmPerYear: number
   evName: string
   evModel: string
+  evKm: number
   evKwh: number
   evBattery: number
   evHeatPump: boolean
@@ -352,6 +354,7 @@ export interface CarProfile {
   ev2On: boolean
   ev2Name: string
   ev2Model: string
+  ev2Km: number
   ev2Kwh: number
   ev2Battery: number
   ev2HeatPump: boolean
@@ -361,17 +364,20 @@ export interface CarProfile {
   homeShare: number
   publicPrice: number
   petrolName: string
+  petrolKm: number
   petrolKmL: number
   petrolFixed: number
   dieselName: string
+  dieselKm: number
   dieselKmL: number
   dieselFixed: number
 }
 
 export type Car = 'ev' | 'evArrival' | 'ev2' | 'ev2Arrival' | 'petrol' | 'diesel'
 
-/** One day of the log, worked out with the person's cars: kr per 100 km in each. The second
- *  electric car's figures are null when it is switched off. */
+/** One day of the log, worked out with the person's cars: kr per 100 km in each, the day's
+ *  power or fuel and the car's fixed costs. The second electric car's figures are null when
+ *  it is switched off. */
 export interface CarDay extends Record<Car, number | null> {
   day: string
   temp: number | null
@@ -416,6 +422,8 @@ export interface CarLog {
   days: CarDay[]
   months: CarMonth[]
   totals: Record<Car, number | null>
+  /** Each car's fixed costs on its own km, in kr per 100 km: already in the days' figures. */
+  fixedPer100: Record<Car, number>
   since: string | null
   sources: CarSource[]
 }
@@ -431,6 +439,7 @@ export interface CarOverview {
   day: string | null
   temp?: number | null
   names?: { ev: string; ev2: string; petrol: string; diesel: string }
+  fixedPer100?: { ev: number; ev2: number; petrol: number; diesel: number }
   ev2On?: boolean
   rangeKm?: number
   mildRangeKm?: number

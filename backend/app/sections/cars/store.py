@@ -143,6 +143,9 @@ def profile(user_id: int) -> dict:
     for old, new in model.OLD_KEYS.items():         # litres per 100 km, as 0.11.0 kept them
         if old in held and new not in held and held[old]:
             held[new] = round(100 / float(held[old]), 1)
+    if held.get(model.SHARED_KM):                   # one km a year for all the cars, before 0.13.0
+        for key in model.KM_KEYS:
+            held.setdefault(key, max(int(model.LIMITS[key][0]), int(held[model.SHARED_KM])))
     return {**model.DEFAULT_PROFILE, **{k: v for k, v in held.items() if k in model.DEFAULT_PROFILE}}
 
 
@@ -179,6 +182,7 @@ def log(user_id: int) -> dict:
     return {"profile": cars, "customised": customised(user_id), "defaults": model.DEFAULT_PROFILE,
             "markup": markup(), "tariff": sources.tariff_name(), "area": settings.load().get("priceArea") or "DK1",
             "days": worked, "months": model.months(worked, cars), "totals": model.totals(worked, cars),
+            "fixedPer100": {car: model.fixed_per_100(cars, car) for car in model.CARS},
             "since": worked[0]["day"] if worked else None, "sources": sources.status()}
 
 
@@ -196,6 +200,7 @@ def overview(me: dict) -> dict:
     shown = ("day", "temp", "rangeKm", "range2Km", "ev", "evArrival", "ev2", "ev2Arrival", "petrol", "diesel", "evCold")
     return {**{k: newest[k] for k in shown},
             "names": {car: cars[f"{car}Name"] for car in ("ev", "ev2", "petrol", "diesel")}, "ev2On": cars["ev2On"],
+            "fixedPer100": {car: model.fixed_per_100(cars, car) for car in ("ev", "ev2", "petrol", "diesel")},
             "mildRangeKm": model.range_km(cars, None), "mildRange2Km": model.range_km(cars, None, 2)}
 
 

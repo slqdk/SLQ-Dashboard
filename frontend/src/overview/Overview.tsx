@@ -211,7 +211,8 @@ export function Overview({ user, theme, onAuthLost }: { user: User; theme: strin
                         <dt><LineKey colour="diesel" />{b.cars.names?.diesel ?? 'Dieselbil'}</dt><dd>{carKr(b.cars.diesel)}</dd>
                       </dl>
                       <p className="note">
-                        Pr. 100 km {dayName(b.cars.day, now).toLowerCase()}
+                        Pr. 100 km {Object.values(b.cars.fixedPer100 ?? {}).some((v) => v > 0) && 'med faste udgifter '}
+                        {dayName(b.cars.day, now).toLowerCase()}
                         {b.cars.temp != null && `, ${one(b.cars.temp)} °C`}, {b.cars.ev2On ? 'elbilerne' : 'elbilen'} ladet i de billigste timer.
                         {b.cars.rangeKm != null && b.cars.mildRangeKm != null && (b.cars.evCold ?? 0) > 0.005 &&
                           ` ${b.cars.names?.ev ?? 'Elbil 1'} kører ${whole(b.cars.rangeKm)} km på en opladning, ${whole(b.cars.mildRangeKm)} km i mildt vejr.`}

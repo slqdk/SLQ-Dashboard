@@ -49,6 +49,28 @@ export function LineKey({ colour, arrival = false }: { colour: Colour; arrival?:
 }
 
 const money = (v: number | null | undefined) => (v == null ? '–' : `${whole(v)} kr`)
+
+const KM: Record<Car, keyof CarProfile> = {
+  ev: 'evKm', evArrival: 'evKm', ev2: 'ev2Km', ev2Arrival: 'ev2Km', petrol: 'petrolKm', diesel: 'dieselKm',
+}
+const FIXED: Record<Car, keyof CarProfile> = {
+  ev: 'evFixed', evArrival: 'evFixed', ev2: 'ev2Fixed', ev2Arrival: 'ev2Fixed', petrol: 'petrolFixed', diesel: 'dieselFixed',
+}
+
+/** What the car's fixed costs add to 100 km, and where that comes from. */
+function FixedLine({ car, profile, per100 }: { car: Car; profile: CarProfile; per100: number }) {
+  const year = Number(profile[FIXED[car]])
+  return (
+    <p className="meta">
+      {year > 0
+        ? `Faste udgifter ${money(per100)}: ${whole(year)} kr om året på ${whole(Number(profile[KM[car]]))} km.`
+        : 'Ingen faste udgifter skrevet ind.'}
+    </p>
+  )
+}
+
+/** The day's power or fuel alone: the figure less the fixed costs in it. */
+const energy = (total: number | null, fixed: number) => (total == null ? null : total - fixed)
 const unit = (v: number | null | undefined) => (v == null ? '–' : kr(v))
 const degrees = (v: number | null | undefined) => (v == null ? '–' : `${one(v)} °C`)
 const percent = (share: number | null | undefined) => `${whole((share ?? 0) * 100)} %`
@@ -165,7 +187,7 @@ function CostChart({ days, lines }: { days: CarDay[]; lines: Line[] }) {
   )
 }
 
-function ElectricTile({ day, profile, second }: { day: CarDay; profile: CarProfile; second: boolean }) {
+function ElectricTile({ day, profile, fixed, second }: { day: CarDay; profile: CarProfile; fixed: Record<Car, number>; second: boolean }) {
   const name = second ? profile.ev2Name : profile.evName
   const cost = second ? day.ev2 : day.ev
   const late = second ? day.ev2Arrival : day.evArrival
@@ -179,8 +201,11 @@ function ElectricTile({ day, profile, second }: { day: CarDay; profile: CarProfi
     <div className="cars-tile">
       <p className="cars-name"><LineKey colour={colour} />{name}</p>
       <p className="cars-cost">{money(cost)}</p>
-      <p className="meta">Lader {home < 100 ? `${whole(home)} % hjemme ` : 'hjemme '}i de billigste timer, {unit(smart)} kr/kWh.</p>
+      <p className="meta">
+        Strøm {money(energy(cost, fixed[colour]))}: lader {home < 100 ? `${whole(home)} % hjemme ` : 'hjemme '}i de billigste timer, {unit(smart)} kr/kWh.
+      </p>
       <p className="meta"><LineKey colour={colour} arrival />{money(late)} ved hjemkomst kl. 17, {unit(arrival)} kr/kWh.</p>
+      <FixedLine car={colour} profile={profile} per100={fixed[colour]} />
       {range != null && <p className="meta">Kører {whole(range)} km på en opladning, {whole(mild)} km i mildt vejr.</p>}
     </div>
   )
@@ -196,7 +221,7 @@ function toCars() {
   form.focus({ preventScroll: true })
 }
 
-function Today({ day, profile }: { day: CarDay; profile: CarProfile }) {
+function Today({ day, profile, fixed }: { day: CarDay; profile: CarProfile; fixed: Record<Car, number> }) {
   const cold = day.temp == null
     ? 'Temperaturen er ikke hentet endnu.'
     : day.evCold > 0.005
@@ -211,17 +236,23 @@ function Today({ day, profile }: { day: CarDay; profile: CarProfile }) {
         <button type="button" className="link" onClick={toCars}>Ret navne og tal</button>
       </div>
       <div className="cars-tiles">
-        <ElectricTile day={day} profile={profile} second={false} />
-        {profile.ev2On && <ElectricTile day={day} profile={profile} second />}
+        <ElectricTile day={day} profile={profile} fixed={fixed} second={false} />
+        {profile.ev2On && <ElectricTile day={day} profile={profile} fixed={fixed} second />}
         <div className="cars-tile">
           <p className="cars-name"><LineKey colour="petrol" />{profile.petrolName}</p>
           <p className="cars-cost">{money(day.petrol)}</p>
-          <p className="meta">Benzin {unit(day.petrolPrice)} kr/l, {one(profile.petrolKmL / (1 + day.fuelCold))} km/l i dag.</p>
+          <p className="meta">
+            Benzin {money(energy(day.petrol, fixed.petrol))}: {unit(day.petrolPrice)} kr/l, {one(profile.petrolKmL / (1 + day.fuelCold))} km/l i dag.
+          </p>
+          <FixedLine car="petrol" profile={profile} per100={fixed.petrol} />
         </div>
         <div className="cars-tile">
           <p className="cars-name"><LineKey colour="diesel" />{profile.dieselName}</p>
           <p className="cars-cost">{money(day.diesel)}</p>
-          <p className="meta">Diesel {unit(day.dieselPrice)} kr/l, {one(profile.dieselKmL / (1 + day.fuelCold))} km/l i dag.</p>
+          <p className="meta">
+            Diesel {money(energy(day.diesel, fixed.diesel))}: {unit(day.dieselPrice)} kr/l, {one(profile.dieselKmL / (1 + day.fuelCold))} km/l i dag.
+          </p>
+          <FixedLine car="diesel" profile={profile} per100={fixed.diesel} />
         </div>
       </div>
       <p className="cars-cold">{cold}</p>
@@ -243,7 +274,11 @@ function Totals({ log, lines }: { log: CarLog; lines: Line[] }) {
           </thead>
           <tbody>
             <tr>
-              <th scope="row">Indtil nu, ved {whole(log.profile.kmPerYear)} km om året</th>
+              <th scope="row">Km om året</th>
+              {lines.map((l) => <td key={l.car}>{whole(Number(log.profile[KM[l.car]]))}</td>)}
+            </tr>
+            <tr>
+              <th scope="row">Indtil nu</th>
               {lines.map((l) => <td key={l.car}>{money(log.totals[l.car])}</td>)}
             </tr>
             {log.months.map((m) => (
@@ -255,7 +290,7 @@ function Totals({ log, lines }: { log: CarLog; lines: Line[] }) {
           </tbody>
         </table>
       </div>
-      <p className="note">En hel måned regnes med månedens gennemsnit pr. 100 km og dine faste udgifter.</p>
+      <p className="note">Hver bil ved sine egne km om året. En hel måned er månedens gennemsnit pr. 100 km, faste udgifter med.</p>
     </section>
   )
 }
@@ -292,7 +327,7 @@ function DayTable({ days, lines }: { days: CarDay[]; lines: Line[] }) {
           </tbody>
         </table>
       </div>
-      <p className="note">Kr. pr. 100 km. Strøm er hvad en kWh kostede at lade hjemme, med tariffer, afgift og moms.</p>
+      <p className="note">Kr. pr. 100 km med faste udgifter. Strøm er hvad en kWh kostede at lade hjemme, med tariffer, afgift og moms.</p>
     </section>
   )
 }
@@ -301,7 +336,6 @@ type Form = Record<keyof CarProfile, string | boolean>
 type Field = { key: keyof CarProfile; label: string; step?: string; text?: boolean }
 
 const TEXT: (keyof CarProfile)[] = ['evName', 'evModel', 'ev2Name', 'ev2Model', 'petrolName', 'dieselName']
-const DRIVING: Field[] = [{ key: 'kmPerYear', label: 'Km om året', step: '500' }]
 const CHARGING: Field[] = [
   { key: 'chargerKw', label: 'Ladeboks, kW', step: '0.1' },
   { key: 'chargeLoss', label: 'Ladetab, %', step: '1' },
@@ -310,12 +344,14 @@ const CHARGING: Field[] = [
 ]
 const electric = (n: 'ev' | 'ev2'): Field[] => [
   { key: `${n}Name` as keyof CarProfile, label: 'Navn, fx mærke og model', text: true },
+  { key: `${n}Km` as keyof CarProfile, label: 'Km om året', step: '500' },
   { key: `${n}Kwh` as keyof CarProfile, label: 'Forbrug, kWh pr. 100 km i mildt vejr', step: '0.1' },
   { key: `${n}Battery` as keyof CarProfile, label: 'Batteri, kWh man kan bruge', step: '1' },
   { key: `${n}Fixed` as keyof CarProfile, label: 'Faste udgifter, kr om året', step: '100' },
 ]
 const FUEL = (n: 'petrol' | 'diesel'): Field[] => [
   { key: `${n}Name` as keyof CarProfile, label: 'Navn, fx mærke og model', text: true },
+  { key: `${n}Km` as keyof CarProfile, label: 'Km om året', step: '500' },
   { key: `${n}KmL` as keyof CarProfile, label: 'Kører, km/l i mildt vejr', step: '0.1' },
   { key: `${n}Fixed` as keyof CarProfile, label: 'Faste udgifter, kr om året', step: '100' },
 ]
@@ -434,13 +470,13 @@ function CarForm({ log, catalogue, onSaved }: { log: CarLog; catalogue: EvCatalo
       <h2>Dine biler</h2>
       <p className="note">
         {log.customised ? 'Dine egne tal. ' : 'Typiske biler, til du retter dem til jeres egne. '}
-        Hver person har sine egne. Faste udgifter er ejerafgift, forsikring, service og dæk: de ændrer sig ikke fra dag til dag, men tæller med i måneden.
+        Hver person har sine egne. Faste udgifter er ejerafgift, forsikring, service og dæk om året: de fordeles på bilens egne km og ligger i prisen pr. 100 km.
       </p>
       {/* The steps are for the arrows only: 72.5 kWh or 4350 kr are fine, and the server says what is not. */}
       <form className="setup cars-form" onSubmit={save} noValidate>
         <fieldset>
-          <legend>Kørsel og opladning</legend>
-          <Fields fields={[...DRIVING, ...CHARGING]} form={form} set={set} />
+          <legend>Opladning</legend>
+          <Fields fields={CHARGING} form={form} set={set} />
         </fieldset>
         {(['ev', 'ev2'] as const).map((prefix) => (
           <fieldset key={prefix}>
@@ -503,6 +539,10 @@ function HowItIsCounted({ log, catalogue }: { log: CarLog; catalogue: EvCatalogu
           Her bruger den op til 25 % mere ved −5 °C, 15 % med varmepumpe, regnet fra 15 °C og ned. FDM måler 20–30 % om vinteren.
           Benzin og diesel varmer med motorens spildvarme og bruger 6 % mere. Det er skøn, ikke målinger.
         </li>
+        <li>
+          Faste udgifter fordeles på bilens egne km om året og ligger i prisen pr. 100 km hver dag: 10.000 kr om året
+          på 15.000 km er 67 kr pr. 100 km. Jo flere km, jo mindre pr. km. I hvad kørslen har kostet tæller de én gang.
+        </li>
         <li>Temperaturen er døgnets middel hjemme, fra Open-Meteo.</li>
         <li>
           Listen over elbiler er fra <a href={OPEN_EV_DATA} target="_blank" rel="noopener noreferrer">Open EV Data ({OPEN_EV_DATA})</a>
@@ -555,7 +595,7 @@ export function Cars({ onAuthLost }: { onAuthLost: () => void }) {
       {!log.tariff && <p className="note">Strømprisen mangler netselskabets tarif. Den vælges under Admin → Opsætning → Bilregnskab.</p>}
       {newest ? (
         <>
-          <Today day={newest} profile={log.profile} />
+          <Today day={newest} profile={log.profile} fixed={log.fixedPer100} />
           <section className="cars-panel">
             <div className="cars-head">
               <h2>Pr. 100 km, dag for dag</h2>
