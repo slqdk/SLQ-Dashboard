@@ -336,6 +336,13 @@ await page.uncheck('.cars-toggle input')
 check(await page.locator('.cars-table tbody tr').count() >= 3, 'the totals and the log day by day')
 check((await page.textContent('.cars-how')).includes('Eksempel Net A/S, Nettarif C'), 'the power price says which tariff it has')
 check(await page.locator('.cars-how a[href="https://github.com/KilowattApp/open-ev-data"]').count() === 1, 'the list of electric cars names where it is from')
+await page.click('.cars-today button.link:has-text("Ret navne og tal")')
+await page.waitForTimeout(800)
+const carsForm = await page.evaluate(() => {
+  const box = document.getElementById('dine-biler').getBoundingClientRect()
+  return { top: box.top, bottom: box.bottom, height: innerHeight, hash: location.hash }
+})
+check(carsForm.top < carsForm.height && carsForm.bottom > 0 && carsForm.hash === '#/bilregnskab', '"Ret navne og tal" goes to the cars, on the same page')
 const second = page.locator('fieldset:has(legend:text-is("Elbil 2"))')
 await second.locator('label:has-text("Mærke fra listen") select').selectOption('Skoda')
 const models = second.locator('label:has-text("Model") select')
@@ -356,6 +363,19 @@ await saveCars()
 check(await page.isVisible('text=Gemt. Hele loggen er regnet om.') && await second.locator('label:has-text("Batteri") input').inputValue() === '72.5',
   'the page says it saved, a figure between the arrows\' steps too')
 check(await carCost('Benzinbil') !== petrolBefore, 'a car changed changes the whole log')
+const petrolName = page.locator('fieldset:has(legend:text-is("Benzinbil")) label:has-text("Navn") input')
+await petrolName.fill('Skoda Octavia 1.5 TSI')
+await page.locator('fieldset:has(legend:text-is("Dieselbil")) label:has-text("Navn") input').fill('VW Passat 2.0 TDI')
+const asked = page.waitForResponse((r) => r.url().endsWith('/api/s/cars/log'))
+await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))     // the tab comes back
+await asked
+await page.waitForTimeout(200)
+check(await petrolName.inputValue() === 'Skoda Octavia 1.5 TSI', 'the page asking again keeps a name being typed')
+await saveCars()
+const named = await page.locator('.cars-tile .cars-name').allTextContents()
+check(named.includes('Skoda Octavia 1.5 TSI') && named.includes('VW Passat 2.0 TDI')
+  && await page.locator('.cars-legend li:has-text("VW Passat 2.0 TDI")').count() === 1,
+  `the petrol and diesel cars go by their own names: ${named.join(', ')}`)
 await petrolKmL.fill('99')
 await saveCars()
 await page.waitForSelector('.cars-setup .problem:has-text("Benzinbilens km/l skal være mellem 4 og 50.")')

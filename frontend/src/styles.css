@@ -734,6 +734,8 @@ details ol { list-style: decimal; padding-left: 18px; margin: 6px 0; }
 .cars-picker select { width: 100%; }
 .cars-picker .meta { margin: 0; font-size: 14px; }
 .cars-form { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); align-items: start; }
+.cars-fuel { display: grid; gap: 16px; align-content: start; }   /* petrol and diesel share a column */
+.cars-setup:focus { outline: none; }
 .cars-how ul { margin: 0; padding-left: 18px; }
 .cars-how li + li { margin-top: 6px; }
 .cars-how a { overflow-wrap: anywhere; }

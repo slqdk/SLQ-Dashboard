@@ -243,6 +243,13 @@ keys filled in, and 0.11.0's l/100 km as km/l.
   consumption is an average over the year, so it can sit a little above the mild weather's, and the
   page says so. The form leaves the arrows' steps to the arrows: 72.5 kWh is fine, and the server
   says in words what is not.
+- **Names (0.12.1).** Søren asked for "at navngive benzin og diesel bilerne", which 0.12.0 had
+  under Dine biler. Two things stood in the way: the page asks for the log every five minutes and
+  whenever the tab comes back, and every answer reset the form, so a name typed and not yet saved
+  was lost on looking something up in another tab; and the form sits under the log, which grows a
+  row a day. Now the form takes the saved cars only when they changed, "Ret navne og tal" at the
+  top scrolls down to it (an address after # would be taken for a page), the name fields say
+  "fx mærke og model", and petrol and diesel share a column, so all the cars sit in one row.
 
 - **Pump prices.** Since 1 January 2026 the fuel companies must publish their pump prices
   online as they change (the price-marking order; KFST's guidance recommends a JSON API).

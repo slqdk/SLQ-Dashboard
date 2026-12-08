@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../core/api'
 import { cap, fullDate, kr, localDate, monthName, one, shortDay, whole } from '../core/format'
 import { usePoll } from '../core/usePoll'
@@ -9,6 +9,7 @@ import { SectionHead } from './common'
 const API = '/api/s/cars'
 const REFRESH_SECONDS = 300
 const ARRIVAL_KEY = 'slq-cars-arrival'
+const CARS_FORM = 'dine-biler'
 const OPEN_EV_DATA = 'https://github.com/KilowattApp/open-ev-data'
 
 /** The cars' colours, in the palette's order: the first electric car, the second, petrol, diesel. */
@@ -185,6 +186,16 @@ function ElectricTile({ day, profile, second }: { day: CarDay; profile: CarProfi
   )
 }
 
+/** To the cars' names and figures, which sit under the log and move down a row a day.
+ *  An address after # would be taken for a page, so it scrolls instead. */
+function toCars() {
+  const form = document.getElementById(CARS_FORM)
+  if (!form) return
+  const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  form.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'start' })
+  form.focus({ preventScroll: true })
+}
+
 function Today({ day, profile }: { day: CarDay; profile: CarProfile }) {
   const cold = day.temp == null
     ? 'Temperaturen er ikke hentet endnu.'
@@ -195,7 +206,10 @@ function Today({ day, profile }: { day: CarDay; profile: CarProfile }) {
       : `${degrees(day.temp)}. Ingen kulde, der koster ekstra i dag.`
   return (
     <section className="cars-panel cars-today">
-      <h2>{cap(shortDay(localDate(day.day)))}: pr. 100 km</h2>
+      <div className="cars-head">
+        <h2>{cap(shortDay(localDate(day.day)))}: pr. 100 km</h2>
+        <button type="button" className="link" onClick={toCars}>Ret navne og tal</button>
+      </div>
       <div className="cars-tiles">
         <ElectricTile day={day} profile={profile} second={false} />
         {profile.ev2On && <ElectricTile day={day} profile={profile} second />}
@@ -295,13 +309,13 @@ const CHARGING: Field[] = [
   { key: 'publicPrice', label: 'Pris ude, kr/kWh med moms', step: '0.05' },
 ]
 const electric = (n: 'ev' | 'ev2'): Field[] => [
-  { key: `${n}Name` as keyof CarProfile, label: 'Navn', text: true },
+  { key: `${n}Name` as keyof CarProfile, label: 'Navn, fx mærke og model', text: true },
   { key: `${n}Kwh` as keyof CarProfile, label: 'Forbrug, kWh pr. 100 km i mildt vejr', step: '0.1' },
   { key: `${n}Battery` as keyof CarProfile, label: 'Batteri, kWh man kan bruge', step: '1' },
   { key: `${n}Fixed` as keyof CarProfile, label: 'Faste udgifter, kr om året', step: '100' },
 ]
 const FUEL = (n: 'petrol' | 'diesel'): Field[] => [
-  { key: `${n}Name` as keyof CarProfile, label: 'Navn', text: true },
+  { key: `${n}Name` as keyof CarProfile, label: 'Navn, fx mærke og model', text: true },
   { key: `${n}KmL` as keyof CarProfile, label: 'Kører, km/l i mildt vejr', step: '0.1' },
   { key: `${n}Fixed` as keyof CarProfile, label: 'Faste udgifter, kr om året', step: '100' },
 ]
@@ -370,7 +384,15 @@ function CarForm({ log, catalogue, onSaved }: { log: CarLog; catalogue: EvCatalo
   const [form, setForm] = useState<Form>(() => asForm(log.profile))
   const [problem, setProblem] = useState('')
   const [saved, setSaved] = useState('')
-  useEffect(() => setForm(asForm(log.profile)), [log.profile])
+  // The page asks again every five minutes and when the tab comes back. The form takes the
+  // saved cars only when they changed, so a name or a figure being typed is not lost.
+  const shown = useRef(JSON.stringify(log.profile))
+  useEffect(() => {
+    const next = JSON.stringify(log.profile)
+    if (next === shown.current) return
+    shown.current = next
+    setForm(asForm(log.profile))
+  }, [log.profile])
 
   /** A changed consumption or battery is the person's own figure, not the list's. */
   const set = (key: keyof CarProfile, value: string | boolean) => {
@@ -408,7 +430,7 @@ function CarForm({ log, catalogue, onSaved }: { log: CarLog; catalogue: EvCatalo
   }
 
   return (
-    <section className="cars-setup">
+    <section className="cars-setup" id={CARS_FORM} tabIndex={-1}>
       <h2>Dine biler</h2>
       <p className="note">
         {log.customised ? 'Dine egne tal. ' : 'Typiske biler, til du retter dem til jeres egne. '}
@@ -442,14 +464,16 @@ function CarForm({ log, catalogue, onSaved }: { log: CarLog; catalogue: EvCatalo
             )}
           </fieldset>
         ))}
-        <fieldset>
-          <legend>Benzinbil</legend>
-          <Fields fields={FUEL('petrol')} form={form} set={set} />
-        </fieldset>
-        <fieldset>
-          <legend>Dieselbil</legend>
-          <Fields fields={FUEL('diesel')} form={form} set={set} />
-        </fieldset>
+        <div className="cars-fuel">
+          <fieldset>
+            <legend>Benzinbil</legend>
+            <Fields fields={FUEL('petrol')} form={form} set={set} />
+          </fieldset>
+          <fieldset>
+            <legend>Dieselbil</legend>
+            <Fields fields={FUEL('diesel')} form={form} set={set} />
+          </fieldset>
+        </div>
         <div className="setup-actions">
           <button type="submit" className="primary">Gem bilerne</button>
           {log.customised && <button type="button" onClick={() => void typical()}>Brug typiske biler</button>}
