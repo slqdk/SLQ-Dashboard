@@ -234,8 +234,10 @@ corrected car corrects the whole log. Each person has their own cars.
   it as what the electric car saves (the fuel car's price less the electric car's; less than
   nothing when the electric car costs more), today, on average since the log began and as kr a
   year, so far, and per month. The secondary group can be left out (`secondOn`). On the page the
-  primary is on the left and the secondary on the right, one under the other on a phone: each has
-  its tiles, its chart on an axis both share, and its columns in the tables. Both groups' electric
+  primary is on the left and the secondary on the right all the way down, one under the other on a
+  phone ("så det passer med venstre / højre"): each has its tiles, its chart on an axis both
+  share, and its own table of what the driving cost and of the days, with a line between the
+  columns and the figures centred. Both groups' electric
   cars share the charging settings. Until they are changed, typical cars: 17 and 15 kWh per 100 km
   (the first with a heat pump), petrol at 18 and diesel at 22 km/l in mild weather, 15,000 and
   10,000 km a year. Petrol and diesel are given in km/l, as Danes give them (Søren: "Lav

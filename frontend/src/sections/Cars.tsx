@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../core/api'
 import { cap, fullDate, kr, localDate, monthName, one, shortDay, whole } from '../core/format'
 import { usePoll } from '../core/usePoll'
@@ -308,27 +308,27 @@ function Today({ log, day, groups }: { log: CarLog; day: CarDay; groups: Group[]
   )
 }
 
-/** The groups side by side in one table: each car's column, then what the electric car saved. */
-function GroupHeads({ groups, arrival, first }: { groups: Group[]; arrival: boolean; first: React.ReactNode }) {
+/** A group's columns in a table: each car, then what the electric car saved. */
+function CarHeads({ g, arrival }: { g: Group; arrival: boolean }) {
   return (
-    <thead>
-      <tr>
-        {first}
-        {groups.map((g) => (
-          <th key={g.n} scope="colgroup" colSpan={linesFor(g, arrival).length + 1} className="cars-colgroup">
-            {g.title}, {whole(g.km)} km
-          </th>
-        ))}
-      </tr>
-      <tr>
-        {groups.map((g) => (
-          <Fragment key={g.n}>
-            {linesFor(g, arrival).map((l) => <th key={l.car} scope="col"><LineKey colour={l.colour} arrival={l.arrival} />{l.short}</th>)}
-            <th scope="col" className="cars-saved">Elbilen sparer</th>
-          </Fragment>
-        ))}
-      </tr>
-    </thead>
+    <>
+      {linesFor(g, arrival).map((l) => <th key={l.car} scope="col"><LineKey colour={l.colour} arrival={l.arrival} />{l.short}</th>)}
+      <th scope="col" className="cars-saved">Elbilen sparer</th>
+    </>
+  )
+}
+
+/** Each group's table in its own half of the page, under its tiles and its chart. */
+function GroupTables({ groups, table }: { groups: Group[]; table: (g: Group) => React.ReactNode }) {
+  return (
+    <div className="cars-groups">
+      {groups.map((g) => (
+        <section key={g.n} className="cars-group" aria-label={g.title}>
+          <h3>{g.title}, {whole(g.km)} km om året</h3>
+          <div className="cars-scroll">{table(g)}</div>
+        </section>
+      ))}
+    </div>
   )
 }
 
@@ -336,34 +336,30 @@ function Totals({ log, groups, arrival }: { log: CarLog; groups: Group[]; arriva
   return (
     <section className="cars-panel">
       <h2>Hvad kørslen har kostet</h2>
-      <div className="cars-scroll">
+      <GroupTables groups={groups} table={(g) => (
         <table className="holdings cars-table">
-          <GroupHeads groups={groups} arrival={arrival}
-            first={<th scope="col" rowSpan={2}>Siden {log.since ? fullDate(localDate(log.since)) : ''}</th>} />
+          <thead>
+            <tr>
+              <th scope="col">Siden {log.since ? fullDate(localDate(log.since)) : ''}</th>
+              <CarHeads g={g} arrival={arrival} />
+            </tr>
+          </thead>
           <tbody>
             <tr>
               <th scope="row">Indtil nu</th>
-              {groups.map((g) => (
-                <Fragment key={g.n}>
-                  {linesFor(g, arrival).map((l) => <td key={l.car}>{money(log.totals[l.car])}</td>)}
-                  <td className="cars-saved">{money(savedSoFar(log.days, g))}</td>
-                </Fragment>
-              ))}
+              {linesFor(g, arrival).map((l) => <td key={l.car}>{money(log.totals[l.car])}</td>)}
+              <td className="cars-saved">{money(savedSoFar(log.days, g))}</td>
             </tr>
             {log.months.map((m) => (
               <tr key={m.month}>
                 <th scope="row">{cap(monthName(localDate(`${m.month}-01`)))}, en hel måned ({m.days} {m.days === 1 ? 'dag' : 'dage'} logget)</th>
-                {groups.map((g) => (
-                  <Fragment key={g.n}>
-                    {linesFor(g, arrival).map((l) => <td key={l.car}>{money(m[`${l.car}Month` as keyof typeof m] as number | null)}</td>)}
-                    <td className="cars-saved">{money(savedInMonth(log.days, m.month, g))}</td>
-                  </Fragment>
-                ))}
+                {linesFor(g, arrival).map((l) => <td key={l.car}>{money(m[`${l.car}Month` as keyof typeof m] as number | null)}</td>)}
+                <td className="cars-saved">{money(savedInMonth(log.days, m.month, g))}</td>
               </tr>
             ))}
           </tbody>
         </table>
-      </div>
+      )} />
       <p className="note">
         Hver gruppe ved sine km om året, faste udgifter med. En hel måned er månedens gennemsnit pr. 100 km.
         Elbilen sparer er brændstofbilens pris minus elbilens, over de dage begge har en pris: et minus betyder, at elbilen koster mere.
@@ -373,42 +369,41 @@ function Totals({ log, groups, arrival }: { log: CarLog; groups: Group[]; arriva
 }
 
 function DayTable({ days, groups, arrival }: { days: CarDay[]; groups: Group[]; arrival: boolean }) {
-  const fuels = (['petrol', 'diesel'] as const).filter((f) => groups.some((g) => g.fuelType === f))
   return (
     <section className="cars-panel">
       <h2>Dag for dag</h2>
-      <div className="cars-scroll">
-        <table className="holdings cars-table">
-          <GroupHeads groups={groups} arrival={arrival} first={(
-            <>
-              <th scope="col" rowSpan={2}>Dag</th>
-              <th scope="col" rowSpan={2}>Temp.</th>
-              {fuels.map((f) => <th key={f} scope="col" rowSpan={2}>{FUEL_WORD[f]} kr/l</th>)}
-              <th scope="col" rowSpan={2}>Strøm kr/kWh</th>
-              <th scope="col" rowSpan={2}>Kl. 17 kr/kWh</th>
-            </>
-          )} />
-          <tbody>
-            {[...days].reverse().map((d) => (
-              <tr key={d.day}>
-                <th scope="row">{cap(shortDay(localDate(d.day)))}</th>
-                <td>{degrees(d.temp)}</td>
-                {fuels.map((f) => <td key={f}>{unit(f === 'petrol' ? d.petrolPrice : d.dieselPrice)}</td>)}
-                <td>{unit(d.elSmart)}</td>
-                <td>{unit(d.elArrival)}</td>
-                {groups.map((g) => (
-                  <Fragment key={g.n}>
-                    {linesFor(g, arrival).map((l) => <td key={l.car}>{money(d[l.car])}</td>)}
-                    <td className="cars-saved">{money(saving(d[g.fuel], d[g.ev]))}</td>
-                  </Fragment>
-                ))}
+      <GroupTables groups={groups} table={(g) => {
+        const second = g.n === 2
+        return (
+          <table className="holdings cars-table cars-days">
+            <thead>
+              <tr>
+                <th scope="col">Dag</th>
+                <th scope="col">Temp.</th>
+                <th scope="col">{FUEL_WORD[g.fuelType]} kr/l</th>
+                <th scope="col">Strøm kr/kWh</th>
+                {arrival && <th scope="col">Kl. 17 kr/kWh</th>}
+                <CarHeads g={g} arrival={arrival} />
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {[...days].reverse().map((d) => (
+                <tr key={d.day}>
+                  <th scope="row">{cap(shortDay(localDate(d.day)))}</th>
+                  <td>{degrees(d.temp)}</td>
+                  <td>{unit(g.fuelType === 'petrol' ? d.petrolPrice : d.dieselPrice)}</td>
+                  <td>{unit(second ? d.el2Smart : d.elSmart)}</td>
+                  {arrival && <td>{unit(second ? d.el2Arrival : d.elArrival)}</td>}
+                  {linesFor(g, arrival).map((l) => <td key={l.car}>{money(d[l.car])}</td>)}
+                  <td className="cars-saved">{money(saving(d[g.fuel], d[g.ev]))}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )
+      }} />
       <p className="note">
-        Kr. pr. 100 km med faste udgifter. Strøm er hvad en kWh kostede at lade den primære elbil hjemme, med tariffer, afgift og moms.
+        Kr. pr. 100 km med faste udgifter. Strøm er hvad en kWh kostede at lade gruppens elbil hjemme, med tariffer, afgift og moms.
       </p>
     </section>
   )

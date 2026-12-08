@@ -720,7 +720,6 @@ details ol { list-style: decimal; padding-left: 18px; margin: 6px 0; }
 .cars-tip { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin-top: 4px; font-size: 14px; font-variant-numeric: tabular-nums; }
 .cars-tip span { display: inline-flex; align-items: center; color: var(--mute); }
 .cars-scroll { overflow-x: auto; }
-.cars-table th .car-key { margin-right: 4px; }
 .cars-setup > .note { margin: 0 0 10px; }
 .cars-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; margin-bottom: 10px; }
 .cars-head > h2 { margin: 0; }
@@ -737,7 +736,15 @@ details ol { list-style: decimal; padding-left: 18px; margin: 6px 0; }
 .cars-diff p { margin: 0; }
 .cars-diff-today { font-weight: 600; }
 .cars-diff .meta { display: block; margin-top: 2px; font-size: 14px; }
-.cars-colgroup { text-align: center; border-bottom: 1px solid var(--rule); }
+/* The car tables, one per group in its half of the page: a line between the columns, and the
+   figures in the middle of them. The labels of the rows stay at the left, and a heading may
+   take two lines, so a group's table fits its half. */
+.cars-table th, .cars-table td { padding: 7px 10px; text-align: center; }
+.cars-table tr > * + * { border-left: 1px solid var(--rule); }
+.cars-table th:first-child { padding-left: 0; text-align: left; }
+.cars-table thead th { white-space: normal; vertical-align: bottom; }
+.cars-table th .car-key { margin-right: 6px; }
+.cars-days tbody th:first-child { white-space: nowrap; }
 .cars-saved { font-weight: 600; }
 .cars-form { display: grid; gap: 16px; }
 .cars-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; align-items: start; }

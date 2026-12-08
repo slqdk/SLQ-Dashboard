@@ -341,8 +341,11 @@ await page.check('.cars-toggle input')
 check((await legends()).join() === '3,3' && await page.locator('.cars-chart svg .cars-line.arrival, .cars-chart svg .cars-dot.arrival').count() >= 2,
   'charging on coming home adds a dashed line to each')
 await page.uncheck('.cars-toggle input')
-check(await page.locator('.cars-table th:text-is("Elbilen sparer")').count() === 4 && await page.locator('.cars-table tbody tr').count() >= 3,
-  'the totals and the log day by day say what the electric car saved, for each')
+const carHalves = await page.evaluate(() => [...document.querySelectorAll('.cars-panel')].slice(0, 4).map((panel) =>
+  [...panel.querySelectorAll(':scope .cars-groups > .cars-group')].map((g) => Math.round(g.getBoundingClientRect().left))))
+check(await page.locator('.cars-table th:text-is("Elbilen sparer")').count() === 4 && await page.locator('.cars-table tbody tr').count() >= 3
+  && carHalves.every((h) => h.length === 2 && h[0] === carHalves[0][0] && h[1] === carHalves[0][1]),
+  `the totals and the log day by day say what the electric car saved, each group in its own half: ${JSON.stringify(carHalves)}`)
 check((await page.textContent('.cars-how')).includes('Eksempel Net A/S, Nettarif C'), 'the power price says which tariff it has')
 check(await page.locator('.cars-how a[href="https://github.com/KilowattApp/open-ev-data"]').count() === 1, 'the list of electric cars names where it is from')
 await page.click('.cars-today button.link:has-text("Ret navne og tal")')
@@ -394,7 +397,8 @@ check(parseInt(nearer, 10) - parseInt(farther, 10) === 50,
   `fixed costs are spread on the group's km: ${farther} per 100 km at 20.000 km a year, ${nearer} at 10.000`)
 check((await today('Primær bil').locator('.cars-tile').nth(1).textContent()).includes('Faste udgifter 100 kr: 10.000 kr om året på 10.000 km.')
   && (await page.textContent('.cars-today .cars-group h3')).startsWith('Primær bil, 10.000 km')
-  && (await page.textContent('.cars-table th.cars-colgroup')).startsWith('Primær bil, 10.000 km'), 'and both of its cars drive those km')
+  && (await page.locator('.cars-panel:has(h2:text-is("Hvad kørslen har kostet")) .cars-group h3').first().textContent()).startsWith('Primær bil, 10.000 km'),
+  'and both of its cars drive those km')
 await fuel.locator('label:has-text("km/l") input').fill('99')
 await saveCars()
 await page.waitForSelector('.cars-setup .problem:has-text("Den primære brændstofbils km/l skal være mellem 4 og 50.")')
