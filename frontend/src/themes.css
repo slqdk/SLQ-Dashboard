@@ -24,9 +24,7 @@
 /* ---- Windows 7 ---- */
 :root[data-theme='win7'] {
   --car-ev: #257de0;
-  --car-ev2: #f47230;
-  --car-petrol: #00b894;
-  --car-diesel: #f2a600;
+  --car-fuel: #f47230;
   --ground: #2f6ea8;
   --page: #f3f6fa;
   --panel: #ffffff;
@@ -140,9 +138,7 @@
 /* ---- Windows XP ---- */
 :root[data-theme='winxp'] {
   --car-ev: #257de0;
-  --car-ev2: #f47230;
-  --car-petrol: #00b894;
-  --car-diesel: #f2a600;
+  --car-fuel: #f47230;
   --ground: #3a6ea5;
   --page: #ece9d8;
   --panel: #f7f6ef;
@@ -257,9 +253,7 @@
 /* ---- Windows 2000 ---- */
 :root[data-theme='win2k'] {
   --car-ev: #257de0;
-  --car-ev2: #f47230;
-  --car-petrol: #00b894;
-  --car-diesel: #f2a600;
+  --car-fuel: #f47230;
   --ground: #3a6ea5;
   --page: #d4d0c8;
   --panel: #d4d0c8;
@@ -407,9 +401,7 @@
 
 :root[data-theme='vs-blue'] {
   --car-ev: #257de0;
-  --car-ev2: #f47230;
-  --car-petrol: #00b894;
-  --car-diesel: #f2a600;
+  --car-fuel: #f47230;
   --ground: #293955;
   --page: #f5f6fa;
   --panel: #ffffff;
@@ -489,9 +481,7 @@
 
 :root[data-theme='vs-dark'] {
   --car-ev: #338ced;
-  --car-ev2: #e76624;
-  --car-petrol: #00a888;
-  --car-diesel: #d28e05;
+  --car-fuel: #e76624;
   --ground: #2d2d30;
   --page: #1e1e1e;
   --panel: #252526;
@@ -567,9 +557,7 @@
 
 :root[data-theme='vs-light'] {
   --car-ev: #257de0;
-  --car-ev2: #f47230;
-  --car-petrol: #00b894;
-  --car-diesel: #f2a600;
+  --car-fuel: #f47230;
   --ground: #eeeef2;
   --page: #ffffff;
   --panel: #f7f7f9;

@@ -140,12 +140,8 @@ def profile(user_id: int) -> dict:
     with db.connect() as con:
         r = con.execute("SELECT profile FROM car_profiles WHERE user_id=?", (user_id,)).fetchone()
     held = json.loads(r["profile"]) if r else {}
-    for old, new in model.OLD_KEYS.items():         # litres per 100 km, as 0.11.0 kept them
-        if old in held and new not in held and held[old]:
-            held[new] = round(100 / float(held[old]), 1)
-    if held.get(model.SHARED_KM):                   # one km a year for all the cars, before 0.13.0
-        for key in model.KM_KEYS:
-            held.setdefault(key, max(int(model.LIMITS[key][0]), int(held[model.SHARED_KM])))
+    # Cars saved before the two groups (0.14.0) keep what still has a place, the electric
+    # cars; the rest starts as the typical cars, and is written in again.
     return {**model.DEFAULT_PROFILE, **{k: v for k, v in held.items() if k in model.DEFAULT_PROFILE}}
 
 
@@ -197,10 +193,11 @@ def overview(me: dict) -> dict:
     if not recent:
         return {"day": None}
     newest = model.day_costs(recent[-1], cars, markup())
-    shown = ("day", "temp", "rangeKm", "range2Km", "ev", "evArrival", "ev2", "ev2Arrival", "petrol", "diesel", "evCold")
+    shown = ("day", "temp", "rangeKm", "range2Km", "ev", "evArrival", "fuel", "ev2", "ev2Arrival", "fuel2", "evCold")
     return {**{k: newest[k] for k in shown},
-            "names": {car: cars[f"{car}Name"] for car in ("ev", "ev2", "petrol", "diesel")}, "ev2On": cars["ev2On"],
-            "fixedPer100": {car: model.fixed_per_100(cars, car) for car in ("ev", "ev2", "petrol", "diesel")},
+            "names": {car: cars[f"{car}Name"] for car in ("ev", "fuel", "ev2", "fuel2")},
+            "secondOn": cars["secondOn"], "km": cars["km"], "km2": cars["km2"],
+            "fixedPer100": {car: model.fixed_per_100(cars, car) for car in ("ev", "fuel", "ev2", "fuel2")},
             "mildRangeKm": model.range_km(cars, None), "mildRange2Km": model.range_km(cars, None, 2)}
 
 

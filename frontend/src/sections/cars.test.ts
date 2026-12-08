@@ -1,18 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import type { CarDay, CarProfile } from '../core/types'
-import { linesFor, runs, spread } from './Cars'
+import { groupsOf, linesFor, runs, savedInMonth, savedSoFar, saving, savingWords, spread } from './Cars'
 
-const day = (date: string, ev: number | null): CarDay => ({
+const day = (date: string, ev: number | null, fuel: number | null = 80): CarDay => ({
   day: date, temp: 0, rain: 0, snow: 0, petrolPrice: 13.5, dieselPrice: 12.3, spot: 0.5, elSmart: 1, elArrival: 3,
   el2Smart: 1, el2Arrival: 3, evKwh: 20, evCold: 0.1, rangeKm: 300, ev2Kwh: 17, ev2Cold: 0.15, range2Km: 280,
-  fuelCold: 0.03, ev, evArrival: 50, ev2: 30, ev2Arrival: 45, petrol: 80, diesel: 60,
+  fuelCold: 0.03, ev, evArrival: 50, fuel, ev2: 30, ev2Arrival: 45, fuel2: 60,
 })
 
 const profile: CarProfile = {
-  evName: 'Skoda Enyaq 85', evModel: '', evKm: 15000, evKwh: 17, evBattery: 77, evHeatPump: true, evFixed: 0,
-  ev2On: true, ev2Name: 'Volkswagen ID.3 Pro S Performance', ev2Model: '', ev2Km: 15000, ev2Kwh: 15, ev2Battery: 77,
-  ev2HeatPump: false, ev2Fixed: 0, chargerKw: 11, chargeLoss: 10, homeShare: 90, publicPrice: 3.5, petrolName: 'Benzinbil',
-  petrolKm: 15000, petrolKmL: 18, petrolFixed: 0, dieselName: 'Dieselbil', dieselKm: 15000, dieselKmL: 22, dieselFixed: 0,
+  km: 36500, evName: 'Volkswagen ID.4 1st', evModel: '', evKwh: 18.8, evBattery: 77, evHeatPump: true, evFixed: 0,
+  fuelName: 'Volvo CX60 2.0', fuelType: 'diesel', fuelKmL: 18, fuelFixed: 5600,
+  secondOn: true, km2: 7300, ev2Name: 'CUPRA Born 170 kW - 77 kWh', ev2Model: '', ev2Kwh: 16.7, ev2Battery: 77,
+  ev2HeatPump: false, ev2Fixed: 0, fuel2Name: 'Toyota Yaris 1.3', fuel2Type: 'petrol', fuel2KmL: 18, fuel2Fixed: 2000,
+  chargerKw: 11, chargeLoss: 10, homeShare: 90, publicPrice: 3.5,
 }
 
 describe('the chart of the log', () => {
@@ -20,38 +21,47 @@ describe('the chart of the log', () => {
     const days = [day('2026-12-07', 20), day('2026-12-08', null), day('2026-12-09', 22), day('2026-12-10', 24)]
     const at = (d: string) => Number(d.slice(8)) - 7
     expect(runs(days, 'ev', at)).toEqual([[[0, 20]], [[2, 22], [3, 24]]])
-    expect(runs(days, 'petrol', at)).toEqual([[[0, 80], [1, 80], [2, 80], [3, 80]]])
+    expect(runs(days, 'fuel', at)).toEqual([[[0, 80], [1, 80], [2, 80], [3, 80]]])
   })
 
   it('moves the end labels apart until none overlaps, keeping their order', () => {
     expect(spread([100, 104, 50], 15)).toEqual([100, 115, 50])
     expect(spread([10, 10, 10], 12)).toEqual([10, 22, 34])
   })
+})
 
-  it('draws each car once in its own colour, in the palette order', () => {
-    const lines = linesFor(profile, false)
-    expect(lines.map((l) => l.car)).toEqual(['ev', 'ev2', 'petrol', 'diesel'])
-    expect(lines.map((l) => l.colour)).toEqual(['ev', 'ev2', 'petrol', 'diesel'])
-    expect(lines.map((l) => l.name)).toEqual(['Skoda Enyaq 85', 'Volkswagen ID.3 Pro S Performance', 'Benzinbil', 'Dieselbil'])
+describe('the two groups', () => {
+  it('puts the primary car first and the secondary after it, each an electric and a fuel car at one km', () => {
+    const [primary, secondary] = groupsOf(profile)
+    expect(primary).toMatchObject({ n: 1, title: 'Primær bil', km: 36500, ev: 'ev', fuel: 'fuel', fuelType: 'diesel' })
+    expect(secondary).toMatchObject({ n: 2, title: 'Sekundær bil', km: 7300, ev: 'ev2', fuel: 'fuel2', fuelType: 'petrol' })
+    expect(groupsOf({ ...profile, secondOn: false })).toHaveLength(1)
   })
 
-  it('adds the charging on coming home as a dashed line in the same colour, right after its car', () => {
-    const lines = linesFor(profile, true)
-    expect(lines.map((l) => l.car)).toEqual(['ev', 'evArrival', 'ev2', 'ev2Arrival', 'petrol', 'diesel'])
-    expect(lines[1]).toMatchObject({ colour: 'ev', arrival: true, name: 'Skoda Enyaq 85, lader kl. 17' })
-    expect(lines[3]).toMatchObject({ colour: 'ev2', arrival: true })
+  it('draws a group as its electric car and its fuel car, the electric car on coming home dashed when asked', () => {
+    const [primary, secondary] = groupsOf(profile)
+    expect(linesFor(primary, false).map((l) => [l.car, l.colour])).toEqual([['ev', 'ev'], ['fuel', 'fuel']])
+    const both = linesFor(secondary, true)
+    expect(both.map((l) => l.car)).toEqual(['ev2', 'ev2Arrival', 'fuel2'])
+    expect(both[1]).toMatchObject({ colour: 'ev', arrival: true, name: 'CUPRA Born 170 kW - 77 kWh, lader kl. 17' })
+    expect(both[0].short.length).toBeLessThanOrEqual(16)
+    expect(both[0].short.endsWith('…')).toBe(true)
   })
 
-  it('leaves the second electric car out when it is switched off, without moving the others\' colours', () => {
-    const lines = linesFor({ ...profile, ev2On: false }, true)
-    expect(lines.map((l) => l.car)).toEqual(['ev', 'evArrival', 'petrol', 'diesel'])
-    expect(lines.map((l) => l.colour)).toEqual(['ev', 'ev', 'petrol', 'diesel'])
+  it('counts what the electric car saves over the days both cars have a price', () => {
+    const [primary] = groupsOf(profile)
+    const days = [day('2026-12-07', 50, 80), day('2026-12-08', null, 80), day('2026-12-09', 90, 80)]
+    expect(saving(80, 50)).toBe(30)
+    expect(saving(null, 50)).toBeNull()
+    expect(savedSoFar(days, primary)).toBeCloseTo((30 - 10) * 100 / 100)        // 100 km a day; the day without power left out
+    expect(savedInMonth(days, '2026-12', primary)).toBeCloseTo(10 * 36500 / 12 / 100)
+    expect(savedSoFar([day('2026-12-08', null, 80)], primary)).toBeNull()
   })
 
-  it('shortens a long name at the line\'s end, never the legend\'s', () => {
-    const second = linesFor(profile, false)[1]
-    expect(second.short.length).toBeLessThanOrEqual(16)
-    expect(second.short.endsWith('…')).toBe(true)
-    expect(second.name).toBe(profile.ev2Name)
+  it('says the difference from the electric car\'s side', () => {
+    expect(savingWords(4.2, ' i dag')).toBe('Elbilen sparer 4 kr pr. 100 km i dag.')
+    expect(savingWords(-2.4)).toBe('Elbilen koster 2 kr mere pr. 100 km.')
+    expect(savingWords(0.2)).toBe('Elbilen og brændstofbilen koster det samme pr. 100 km.')
+    expect(savingWords(null)).toBe('Forskellen kommer, når begge priser er hentet.')
   })
 })

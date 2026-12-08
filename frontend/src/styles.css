@@ -88,16 +88,14 @@
   --kind-112: #f0a29c;
   --kind-trafik: #d9b56c;
   --kind-politi: #9cc2ec;
-  /* Bilregnskab's four cars, in the order their lines are drawn: the dataviz palette's first
-     four slots, its dark steps here and in vs-dark, its light ones in the light themes. Checked
-     with the palette validator on each theme's --panel, adjacent pairs as for lines: on the
-     light panels some sit below 3:1, so the lines carry their names at the end and every value
-     is in the tables under the chart. An electric car charged on coming home is its own colour,
-     dashed. */
+  /* Bilregnskab's two kinds of car, the electric car and the fuel car, the same in the primary
+     and the secondary group, as each group's chart compares the two: the dataviz palette's first
+     two slots, its dark steps here and in vs-dark, its light ones in the light themes. Checked
+     with the palette validator on each theme's --panel: on the light panels the fuel car's sits
+     below 3:1, so the lines carry their names at the end and every value is in the tables. An
+     electric car charged on coming home is its own colour, dashed. */
   --car-ev: #338ced;
-  --car-ev2: #e76624;
-  --car-petrol: #00a888;
-  --car-diesel: #d28e05;
+  --car-fuel: #e76624;
 
   --night: #05101a;
   --grid: #1a2c38;
@@ -707,9 +705,7 @@ details ol { list-style: decimal; padding-left: 18px; margin: 6px 0; }
 .car-key { flex: none; vertical-align: middle; margin-right: 6px; }
 .car-key line { stroke-width: 2.5; stroke-linecap: round; }
 .car-ev { --car: var(--car-ev); }
-.car-ev2 { --car: var(--car-ev2); }
-.car-petrol { --car: var(--car-petrol); }
-.car-diesel { --car: var(--car-diesel); }
+.car-fuel { --car: var(--car-fuel); }
 .car-key line, .cars-line { stroke: var(--car); }
 .car-key.arrival line, .cars-line.arrival { stroke-dasharray: 5 4; }
 .cars-line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
@@ -733,8 +729,25 @@ details ol { list-style: decimal; padding-left: 18px; margin: 6px 0; }
 .cars-picker { display: grid; gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--rule); }
 .cars-picker select { width: 100%; }
 .cars-picker .meta { margin: 0; font-size: 14px; }
-.cars-form { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); align-items: start; }
-.cars-fuel { display: grid; gap: 16px; align-content: start; }   /* petrol and diesel share a column */
+/* The primary and the secondary group side by side, each an electric car and a fuel car; one under
+   the other when there is no room, and alone across the page when the secondary is left out. */
+.cars-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr)); gap: 16px 28px; }
+.cars-group { min-width: 0; }
+.cars-group > h3 { margin: 0 0 8px; color: var(--heading); font: 700 calc(21px * var(--fit))/1.1 var(--cond); }
+.cars-diff { margin-top: 10px; }
+.cars-diff p { margin: 0; }
+.cars-diff-today { font-weight: 600; }
+.cars-diff .meta { display: block; margin-top: 2px; font-size: 14px; }
+.cars-colgroup { text-align: center; border-bottom: 1px solid var(--rule); }
+.cars-saved { font-weight: 600; }
+.cars-form { display: grid; gap: 16px; }
+.cars-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; align-items: start; }
+.cars-km { grid-column: 1 / -1; }
+.cars-km label:not(.check) { max-width: 260px; }
+.cars-charging { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px 16px; }
+.cars-mini + .cars-mini { margin-top: 10px; }
+.cars-mini-head { color: var(--mute); font-size: 14px; }
+.cars-mini-diff { margin-top: 2px; font-size: 14px; }
 .cars-setup:focus { outline: none; }
 .cars-how ul { margin: 0; padding-left: 18px; }
 .cars-how li + li { margin-top: 6px; }

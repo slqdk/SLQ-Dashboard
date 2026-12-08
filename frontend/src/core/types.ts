@@ -339,45 +339,48 @@ export interface MusicTubeJobs {
   downloads: { id: string; title: string; state: string; percent: number; track: number | null }[]
 }
 
-/** Bilregnskab: one person's cars. The electric cars' kWh are per 100 km, the others' km per
- *  litre, all in mild weather. A model id is Open EV Data's, when the car was chosen from its list. */
-/** A person's cars. Each is driven its own km a year, and its fixed costs (kr a year) are
- *  spread on them. */
+/** Bilregnskab: one person's cars, in two groups. The primary and the secondary group each
+ *  have an electric car and a fuel car, driven the same km a year, on which their fixed costs
+ *  (kr a year) are spread. The electric cars' kWh are per 100 km, the fuel cars' km per litre,
+ *  all in mild weather. A model id is Open EV Data's, when the car was chosen from its list. */
+export type FuelType = 'petrol' | 'diesel'
+
 export interface CarProfile {
+  km: number
   evName: string
   evModel: string
-  evKm: number
   evKwh: number
   evBattery: number
   evHeatPump: boolean
   evFixed: number
-  ev2On: boolean
+  fuelName: string
+  fuelType: FuelType
+  fuelKmL: number
+  fuelFixed: number
+  secondOn: boolean
+  km2: number
   ev2Name: string
   ev2Model: string
-  ev2Km: number
   ev2Kwh: number
   ev2Battery: number
   ev2HeatPump: boolean
   ev2Fixed: number
+  fuel2Name: string
+  fuel2Type: FuelType
+  fuel2KmL: number
+  fuel2Fixed: number
   chargerKw: number
   chargeLoss: number
   homeShare: number
   publicPrice: number
-  petrolName: string
-  petrolKm: number
-  petrolKmL: number
-  petrolFixed: number
-  dieselName: string
-  dieselKm: number
-  dieselKmL: number
-  dieselFixed: number
 }
 
-export type Car = 'ev' | 'evArrival' | 'ev2' | 'ev2Arrival' | 'petrol' | 'diesel'
+/** The lines: each group's electric car, charged in the cheapest hours and on coming home, and its fuel car. */
+export type Car = 'ev' | 'evArrival' | 'fuel' | 'ev2' | 'ev2Arrival' | 'fuel2'
 
 /** One day of the log, worked out with the person's cars: kr per 100 km in each, the day's
- *  power or fuel and the car's fixed costs. The second electric car's figures are null when
- *  it is switched off. */
+ *  power or fuel and the car's fixed costs. The secondary group's figures are null when it
+ *  is left out. */
 export interface CarDay extends Record<Car, number | null> {
   day: string
   temp: number | null
@@ -404,10 +407,10 @@ export interface CarMonth extends Record<Car, number | null> {
   days: number
   evMonth: number | null
   evArrivalMonth: number | null
+  fuelMonth: number | null
   ev2Month: number | null
   ev2ArrivalMonth: number | null
-  petrolMonth: number | null
-  dieselMonth: number | null
+  fuel2Month: number | null
 }
 
 export interface CarSource { name: string; ok: boolean; text: string; at: number; lastOk: number | null }
@@ -422,7 +425,7 @@ export interface CarLog {
   days: CarDay[]
   months: CarMonth[]
   totals: Record<Car, number | null>
-  /** Each car's fixed costs on its own km, in kr per 100 km: already in the days' figures. */
+  /** Each car's fixed costs on its group's km, in kr per 100 km: already in the days' figures. */
   fixedPer100: Record<Car, number>
   since: string | null
   sources: CarSource[]
@@ -438,9 +441,11 @@ export interface EvCatalogue {
 export interface CarOverview {
   day: string | null
   temp?: number | null
-  names?: { ev: string; ev2: string; petrol: string; diesel: string }
-  fixedPer100?: { ev: number; ev2: number; petrol: number; diesel: number }
-  ev2On?: boolean
+  names?: { ev: string; fuel: string; ev2: string; fuel2: string }
+  fixedPer100?: { ev: number; fuel: number; ev2: number; fuel2: number }
+  secondOn?: boolean
+  km?: number
+  km2?: number
   rangeKm?: number
   mildRangeKm?: number
   range2Km?: number | null
@@ -448,10 +453,10 @@ export interface CarOverview {
   evCold?: number
   ev?: number | null
   evArrival?: number | null
+  fuel?: number | null
   ev2?: number | null
   ev2Arrival?: number | null
-  petrol?: number | null
-  diesel?: number | null
+  fuel2?: number | null
 }
 
 export interface Overview {

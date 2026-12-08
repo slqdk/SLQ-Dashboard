@@ -5,7 +5,7 @@ import { useNow, usePoll } from '../core/usePoll'
 import type { Overview as Data, User } from '../core/types'
 import { DayBand } from './DayBand'
 import { CameraFrame } from '../sections/Cameras'
-import { LineKey } from '../sections/Cars'
+import { LineKey, saving, savingWords } from '../sections/Cars'
 import { factWhen, MonologueList } from '../sections/LateNight'
 import { MadplanDays } from '../sections/Madplan'
 import { MusicBar } from '../sections/Music'
@@ -204,20 +204,25 @@ export function Overview({ user, theme, onAuthLost }: { user: User; theme: strin
                 <Block id="cars" title="Bilregnskab">
                   {b.cars.day ? (
                     <>
-                      <dl className="mix cars-mix">
-                        <dt><LineKey colour="ev" />{b.cars.names?.ev ?? 'Elbil 1'}</dt><dd>{carKr(b.cars.ev)}</dd>
-                        {b.cars.ev2On && <><dt><LineKey colour="ev2" />{b.cars.names?.ev2 ?? 'Elbil 2'}</dt><dd>{carKr(b.cars.ev2)}</dd></>}
-                        <dt><LineKey colour="petrol" />{b.cars.names?.petrol ?? 'Benzinbil'}</dt><dd>{carKr(b.cars.petrol)}</dd>
-                        <dt><LineKey colour="diesel" />{b.cars.names?.diesel ?? 'Dieselbil'}</dt><dd>{carKr(b.cars.diesel)}</dd>
-                      </dl>
+                      {([
+                        { title: 'Primær bil', km: b.cars.km, ev: b.cars.ev, fuel: b.cars.fuel,
+                          evName: b.cars.names?.ev ?? 'Elbil', fuelName: b.cars.names?.fuel ?? 'Brændstofbil' },
+                        ...(b.cars.secondOn ? [{ title: 'Sekundær bil', km: b.cars.km2, ev: b.cars.ev2, fuel: b.cars.fuel2,
+                          evName: b.cars.names?.ev2 ?? 'Elbil', fuelName: b.cars.names?.fuel2 ?? 'Brændstofbil' }] : []),
+                      ]).map((g) => (
+                        <div key={g.title} className="cars-mini">
+                          <p className="cars-mini-head">{g.title}{g.km ? `, ${whole(g.km)} km om året` : ''}</p>
+                          <dl className="mix cars-mix">
+                            <dt><LineKey colour="ev" />{g.evName}</dt><dd>{carKr(g.ev)}</dd>
+                            <dt><LineKey colour="fuel" />{g.fuelName}</dt><dd>{carKr(g.fuel)}</dd>
+                          </dl>
+                          <p className="cars-mini-diff">{savingWords(saving(g.fuel, g.ev))}</p>
+                        </div>
+                      ))}
                       <p className="note">
                         Pr. 100 km {Object.values(b.cars.fixedPer100 ?? {}).some((v) => v > 0) && 'med faste udgifter '}
                         {dayName(b.cars.day, now).toLowerCase()}
-                        {b.cars.temp != null && `, ${one(b.cars.temp)} °C`}, {b.cars.ev2On ? 'elbilerne' : 'elbilen'} ladet i de billigste timer.
-                        {b.cars.rangeKm != null && b.cars.mildRangeKm != null && (b.cars.evCold ?? 0) > 0.005 &&
-                          ` ${b.cars.names?.ev ?? 'Elbil 1'} kører ${whole(b.cars.rangeKm)} km på en opladning, ${whole(b.cars.mildRangeKm)} km i mildt vejr.`}
-                        {b.cars.ev2On && b.cars.range2Km != null && b.cars.mildRange2Km != null && (b.cars.evCold ?? 0) > 0.005 &&
-                          ` ${b.cars.names?.ev2 ?? 'Elbil 2'} kører ${whole(b.cars.range2Km)} km, ${whole(b.cars.mildRange2Km)} km i mildt vejr.`}
+                        {b.cars.temp != null && `, ${one(b.cars.temp)} °C`}, {b.cars.secondOn ? 'elbilerne' : 'elbilen'} ladet i de billigste timer.
                       </p>
                     </>
                   ) : <p className="empty">Loggen starter, når priserne er hentet.</p>}

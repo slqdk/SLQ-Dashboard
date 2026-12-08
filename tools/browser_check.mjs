@@ -309,8 +309,12 @@ await page.waitForSelector('dialog:has-text("Live-videoen kører ikke")', { time
 check(await page.locator('dialog .cam-frame img').count() === 1, 'no live video falls back to pictures')
 await page.click('dialog button:has-text("Luk")')
 
-// ---- Bilregnskab: a log day by day, from the pumps, the power prices and the cold -------
-const carCost = (name) => page.textContent(`.cars-tile:has(.cars-name:text-is("${name}")) .cars-cost`)
+// ---- Bilregnskab: a primary and a secondary car, each an electric car against a fuel car ---
+const today = (title) => page.locator(`.cars-today .cars-group:has(h3:text-matches("^${title}"))`)
+const tileCost = (title, n) => today(title).locator('.cars-tile').nth(n).locator('.cars-cost').textContent()
+const tileName = (title, n) => today(title).locator('.cars-tile').nth(n).locator('.cars-name').textContent()
+const form = (title) => page.locator(`.cars-setup .cars-group:has(h3:text-is("${title}"))`)
+const part = (title, legend) => form(title).locator(`fieldset:has(legend:text-is("${legend}"))`)
 const saveCars = async () => {                      // the status line stays from the save before
   const answer = page.waitForResponse((r) => r.url().endsWith('/api/s/cars/profile') && r.request().method() === 'PUT')
   await page.click('button:has-text("Gem bilerne")')
@@ -320,20 +324,25 @@ const saveCars = async () => {                      // the status line stays fro
 for (let tries = 0; tries < 15; tries += 1) {
   await go('bilregnskab')
   await page.waitForSelector('.cars-today .cars-cost')
-  if (/\d/.test(await carCost('Elbil 1'))) break
+  if (/\d/.test(await tileCost('Primær bil', 0))) break
   await page.waitForTimeout(1000)                  // the job fetches the tariff Admin chose
 }
 const costs = await page.locator('.cars-tile .cars-cost').allTextContents()
-check(costs.length === 4 && costs.every((c) => /^\d+ kr$/.test(c)),
-  `Bilregnskab shows what 100 km cost today in two electric cars, a petrol and a diesel car: ${costs.join(', ')}`)
+const heads = await page.locator('.cars-today .cars-group h3').allTextContents()
+check(costs.length === 4 && costs.every((c) => /^\d+ kr$/.test(c)) && heads.join('|') === 'Primær bil, 15.000 km om året|Sekundær bil, 10.000 km om året',
+  `Bilregnskab shows a primary and a secondary car, each an electric and a fuel car: ${heads.join(', ')}: ${costs.join(', ')}`)
+const differences = await page.locator('.cars-today .cars-diff-today').allTextContents()
+check(differences.length === 2 && differences.every((d) => /^Elbilen (sparer \d+ kr|koster \d+ kr mere|og brændstofbilen koster det samme) pr\. 100 km i dag\.$/.test(d)),
+  `and what the electric car saves in each: ${differences.join(' ')}`)
 check((await page.textContent('.cars-cold')).includes('°C'), 'with the day\'s temperature and what the cold does')
-check(await page.locator('.cars-legend li').count() === 4, 'the chart has a legend for the four cars')
-check(await page.locator('.cars-chart svg .cars-dot').count() >= 4, 'and draws every car')
+const legends = async () => Promise.all((await page.locator('.cars-chart').all()).map((c) => c.locator('.cars-legend li').count()))
+check((await legends()).join() === '2,2' && await page.locator('.cars-chart svg .cars-dot').count() >= 4, 'a chart for each, its electric and its fuel car')
 await page.check('.cars-toggle input')
-check(await page.locator('.cars-legend li').count() === 6 && await page.locator('.cars-chart svg .cars-line.arrival, .cars-chart svg .cars-dot.arrival').count() >= 2,
-  'charging on coming home adds a dashed line for each electric car')
+check((await legends()).join() === '3,3' && await page.locator('.cars-chart svg .cars-line.arrival, .cars-chart svg .cars-dot.arrival').count() >= 2,
+  'charging on coming home adds a dashed line to each')
 await page.uncheck('.cars-toggle input')
-check(await page.locator('.cars-table tbody tr').count() >= 3, 'the totals and the log day by day')
+check(await page.locator('.cars-table th:text-is("Elbilen sparer")').count() === 4 && await page.locator('.cars-table tbody tr').count() >= 3,
+  'the totals and the log day by day say what the electric car saved, for each')
 check((await page.textContent('.cars-how')).includes('Eksempel Net A/S, Nettarif C'), 'the power price says which tariff it has')
 check(await page.locator('.cars-how a[href="https://github.com/KilowattApp/open-ev-data"]').count() === 1, 'the list of electric cars names where it is from')
 await page.click('.cars-today button.link:has-text("Ret navne og tal")')
@@ -343,7 +352,7 @@ const carsForm = await page.evaluate(() => {
   return { top: box.top, bottom: box.bottom, height: innerHeight, hash: location.hash }
 })
 check(carsForm.top < carsForm.height && carsForm.bottom > 0 && carsForm.hash === '#/bilregnskab', '"Ret navne og tal" goes to the cars, on the same page')
-const second = page.locator('fieldset:has(legend:text-is("Elbil 2"))')
+const second = part('Sekundær bil', 'Elbil')
 await second.locator('label:has-text("Mærke fra listen") select').selectOption('Skoda')
 const models = second.locator('label:has-text("Model") select')
 await models.selectOption(await models.locator('option', { hasText: 'Enyaq 85x' }).first().getAttribute('value'))
@@ -351,50 +360,52 @@ const chosenName = await second.locator('label:has-text("Navn") input').inputVal
 check(chosenName === 'Skoda Enyaq 85x' && Number(await second.locator('label:has-text("Forbrug") input').inputValue()) > 8,
   `a car chosen from the list fills in its name and figures: ${chosenName}`)
 await saveCars()
-check(/\d/.test(await carCost('Skoda Enyaq 85x')) && await page.locator('.cars-legend li:has-text("Skoda Enyaq 85x")').count() === 1,
+check(await tileName('Sekundær bil', 0) === 'Skoda Enyaq 85x' && await page.locator('.cars-legend li:has-text("Skoda Enyaq 85x")').count() === 1,
   'and the page goes by that name')
 await second.locator('label:has-text("Forbrug") input').fill('19')
 check(await models.inputValue() === '', 'a figure of one\'s own lets go of the list\'s car')
 await second.locator('label:has-text("Batteri") input').fill('72.5')       // between the arrows' steps
-const petrolKmL = page.locator('fieldset:has(legend:text-is("Benzinbil")) label:has-text("km/l") input')
-const petrolBefore = await carCost('Benzinbil')
-await petrolKmL.fill('9')
+const fuel = part('Primær bil', 'Brændstofbil')
+const petrolCost = await tileCost('Primær bil', 1)
+await fuel.locator('label:has-text("Brændstof") select').selectOption('diesel')
+check(await fuel.locator('label:has-text("Navn") input').inputValue() === 'Dieselbil', 'a fuel car still called after its fuel follows the choice')
+await fuel.locator('label:has-text("km/l") input').fill('9')
 await saveCars()
 check(await page.isVisible('text=Gemt. Hele loggen er regnet om.') && await second.locator('label:has-text("Batteri") input').inputValue() === '72.5',
   'the page says it saved, a figure between the arrows\' steps too')
-check(await carCost('Benzinbil') !== petrolBefore, 'a car changed changes the whole log')
-const petrolName = page.locator('fieldset:has(legend:text-is("Benzinbil")) label:has-text("Navn") input')
-await petrolName.fill('Skoda Octavia 1.5 TSI')
-await page.locator('fieldset:has(legend:text-is("Dieselbil")) label:has-text("Navn") input').fill('VW Passat 2.0 TDI')
+const fuelTile = await today('Primær bil').locator('.cars-tile').nth(1).textContent()
+check(fuelTile.includes('Diesel ') && await tileCost('Primær bil', 1) !== petrolCost, `the primary fuel car runs on diesel now, and the log follows: ${await tileCost('Primær bil', 1)}`)
+const fuelName = fuel.locator('label:has-text("Navn") input')
+await fuelName.fill('Volvo CX60 2.0')
 const asked = page.waitForResponse((r) => r.url().endsWith('/api/s/cars/log'))
 await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))     // the tab comes back
 await asked
 await page.waitForTimeout(200)
-check(await petrolName.inputValue() === 'Skoda Octavia 1.5 TSI', 'the page asking again keeps a name being typed')
+check(await fuelName.inputValue() === 'Volvo CX60 2.0', 'the page asking again keeps a name being typed')
+await fuel.locator('label:has-text("Faste udgifter") input').fill('10000')
+await part('Primær bil', 'Kørsel').locator('label:has-text("Km om året") input').fill('20000')
 await saveCars()
-const named = await page.locator('.cars-tile .cars-name').allTextContents()
-check(named.includes('Skoda Octavia 1.5 TSI') && named.includes('VW Passat 2.0 TDI')
-  && await page.locator('.cars-legend li:has-text("VW Passat 2.0 TDI")').count() === 1,
-  `the petrol and diesel cars go by their own names: ${named.join(', ')}`)
-const diesel = page.locator('fieldset:has(legend:text-is("Dieselbil"))')
-await diesel.locator('label:has-text("Faste udgifter") input').fill('10000')
-await diesel.locator('label:has-text("Km om året") input').fill('20000')
+const farther = await tileCost('Primær bil', 1)
+check(await tileName('Primær bil', 1) === 'Volvo CX60 2.0', 'the fuel car goes by its name')
+await part('Primær bil', 'Kørsel').locator('label:has-text("Km om året") input').fill('10000')
 await saveCars()
-const farther = await carCost('VW Passat 2.0 TDI')
-await diesel.locator('label:has-text("Km om året") input').fill('10000')
-await saveCars()
-const nearer = await carCost('VW Passat 2.0 TDI')
+const nearer = await tileCost('Primær bil', 1)
 check(parseInt(nearer, 10) - parseInt(farther, 10) === 50,
-  `fixed costs are spread on the car's own km: ${farther} per 100 km at 20.000 km a year, ${nearer} at 10.000`)
-check((await page.textContent('.cars-tile:has(.cars-name:text-is("VW Passat 2.0 TDI"))')).includes('Faste udgifter 100 kr: 10.000 kr om året på 10.000 km.')
-  && (await page.textContent('.cars-table tbody tr:first-child')).includes('10.000'), 'and the tile and the totals say so')
-await petrolKmL.fill('99')
+  `fixed costs are spread on the group's km: ${farther} per 100 km at 20.000 km a year, ${nearer} at 10.000`)
+check((await today('Primær bil').locator('.cars-tile').nth(1).textContent()).includes('Faste udgifter 100 kr: 10.000 kr om året på 10.000 km.')
+  && (await page.textContent('.cars-today .cars-group h3')).startsWith('Primær bil, 10.000 km')
+  && (await page.textContent('.cars-table th.cars-colgroup')).startsWith('Primær bil, 10.000 km'), 'and both of its cars drive those km')
+await fuel.locator('label:has-text("km/l") input').fill('99')
 await saveCars()
-await page.waitForSelector('.cars-setup .problem:has-text("Benzinbilens km/l skal være mellem 4 og 50.")')
+await page.waitForSelector('.cars-setup .problem:has-text("Den primære brændstofbils km/l skal være mellem 4 og 50.")')
 check(true, 'a consumption out of bounds is refused in words')
+await fuel.locator('label:has-text("km/l") input').fill('18')
+await form('Sekundær bil').locator('label:has-text("Med på siden") input').uncheck()
+await saveCars()
+check(await page.locator('.cars-today .cars-group').count() === 1 && await page.locator('.cars-chart').count() === 1, 'the secondary car can be left out')
 await page.click('button:has-text("Brug typiske biler")')
 await page.waitForSelector('text=Tilbage til typiske biler.')
-check(await carCost('Benzinbil') === petrolBefore && await page.locator('.cars-tile .cars-name:text-is("Elbil 2")').count() === 1,
+check(await page.locator('.cars-today .cars-group').count() === 2 && await tileCost('Primær bil', 1) === petrolCost && await tileName('Primær bil', 1) === 'Benzinbil',
   'and the typical cars come back')
 await shot('bilregnskab')
 
@@ -456,8 +467,9 @@ const halves = await page.evaluate(() => {
 })
 check(Object.values(halves).every(Boolean), `the map has the right half, the panels the left with the music at its foot ${JSON.stringify(halves)}`)
 const carBlock = page.locator('.block:has(h2 a:text-is("Bilregnskab"))')
-check(await carBlock.locator('.cars-mix dt').count() === 4 && /\d+ kr/.test(await carBlock.locator('.cars-mix dd').first().textContent()),
-  'Bilregnskab on the overview: 100 km today in each car')
+check(await carBlock.locator('.cars-mix dt').count() === 4 && /\d+ kr/.test(await carBlock.locator('.cars-mix dd').first().textContent())
+  && await carBlock.locator('.cars-mini-diff').count() === 2,
+  'Bilregnskab on the overview: 100 km today in each car, and the difference in each group')
 const fits = await page.evaluate(() => {
   const free = document.querySelector('.map-pane').getBoundingClientRect()
   const box = document.querySelector('.map-background').getBoundingClientRect()
