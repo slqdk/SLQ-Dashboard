@@ -29,6 +29,12 @@ def reset_profile(request: Request):
     return store.log(request.state.user["id"])
 
 
+@router.get("/evs")
+def evs():
+    """Open EV Data's electric cars: brand, model, year, usable battery and consumption."""
+    return store.catalogue()
+
+
 @router.get("/tariffs")
 def tariffs():
     """The grid companies' household tariffs, for Admin to choose from."""

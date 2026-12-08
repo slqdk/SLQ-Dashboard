@@ -102,16 +102,32 @@ def test_a_day_costs_what_its_prices_and_its_cold_say():
     assert got["diesel"] == pytest.approx(100 / 22 * 1.06 * 12.29)              # 22 km/l
     assert got["evCold"] == pytest.approx(0.15) and got["fuelCold"] == pytest.approx(0.06)
     nothing = model.day_costs({"day": "2026-12-08"}, cars, 0.0)
-    assert [nothing[c] for c in model.CARS] == [None] * 4
+    assert [nothing[c] for c in model.CARS] == [None] * len(model.CARS)
     assert model.day_costs(_day(), dict(cars, homeShare=0), 0.0)["ev"] == pytest.approx(per_100 * 3.5)
+
+
+def test_a_second_electric_car_is_counted_with_its_own_figures_or_not_at_all():
+    from app.sections.cars import model
+    cars = dict(model.DEFAULT_PROFILE, ev2Kwh=20.0, ev2Battery=80.0, ev2HeatPump=False)
+    got = model.day_costs(_day(), cars, 0.0)
+    per_100 = 20 * 1.25 * 1.1                                                   # no heat pump: +25 % at -5 °C
+    smart = (0.1 + 0.2) * 1.25
+    assert got["ev2Kwh"] == pytest.approx(per_100) and got["ev2Cold"] == pytest.approx(0.25)
+    assert got["ev2"] == pytest.approx(per_100 * (0.9 * smart + 0.1 * 3.5))
+    assert got["range2Km"] == pytest.approx(80 / (20 * 1.25) * 100)
+    assert got["ev"] < got["ev2"]                                                # the first has a heat pump and uses less
+    alone = model.day_costs(_day(), dict(cars, ev2On=False), 0.0)
+    assert alone["ev2"] is None and alone["ev2Arrival"] is None and alone["range2Km"] is None
+    assert alone["ev"] == pytest.approx(got["ev"])
 
 
 def test_months_and_totals_count_at_the_persons_km_and_fixed_costs():
     from app.sections.cars import model
     cars = dict(model.DEFAULT_PROFILE, kmPerYear=36500, petrolFixed=3650.0)
-    days = [{"day": "2026-12-07", "ev": 20.0, "evArrival": 50.0, "petrol": 80.0, "diesel": None},
-            {"day": "2026-12-08", "ev": 30.0, "evArrival": 60.0, "petrol": 90.0, "diesel": 60.0},
-            {"day": "2027-01-01", "ev": 10.0, "evArrival": 40.0, "petrol": 70.0, "diesel": 55.0}]
+    off = {"ev2": None, "ev2Arrival": None}
+    days = [{"day": "2026-12-07", "ev": 20.0, "evArrival": 50.0, "petrol": 80.0, "diesel": None, **off},
+            {"day": "2026-12-08", "ev": 30.0, "evArrival": 60.0, "petrol": 90.0, "diesel": 60.0, **off},
+            {"day": "2027-01-01", "ev": 10.0, "evArrival": 40.0, "petrol": 70.0, "diesel": 55.0, **off}]
     months = model.months(days, cars)
     assert [m["month"] for m in months] == ["2027-01", "2026-12"]
     december = months[1]
@@ -121,14 +137,22 @@ def test_months_and_totals_count_at_the_persons_km_and_fixed_costs():
     assert totals["ev"] == pytest.approx(100 * (20 + 30 + 10) / 100)          # 100 km a day
     assert totals["petrol"] == pytest.approx(80 + 90 + 70 + 3 * 10)            # 10 kr a day fixed
     assert totals["diesel"] == pytest.approx(60 + 55)
+    assert totals["ev2"] is None and months[0]["ev2Month"] is None                # switched off
 
 
 @pytest.mark.parametrize("patch,problem", [
     ({"wheels": 4}, "Ukendt indstilling: wheels."),
-    ({"evKwh": 2}, "Elbilens forbrug skal være mellem 8 og 40."),
-    ({"evKwh": "mange"}, "Elbilens forbrug skal være et tal."),
+    ({"evKwh": 2}, "Elbil 1's forbrug skal være mellem 8 og 40."),
+    ({"evKwh": "mange"}, "Elbil 1's forbrug skal være et tal."),
+    ({"ev2Battery": 5}, "Elbil 2's batteri skal være mellem 10 og 200."),
+    ({"evName": ""}, "Elbil 1's navn skal være 1 til 40 tegn, uden < og >."),
+    ({"ev2Name": "<b>Tesla</b>"}, "Elbil 2's navn skal være 1 til 40 tegn, uden < og >."),
+    ({"evModel": "../../etc/passwd"}, "Elbil 1's model findes ikke på listen."),
+    ({"ev2On": 1}, "Elbil 2 skal være ja eller nej."),
     ({"evHeatPump": "ja"}, "Varmepumpe skal være ja eller nej."),
     ({"kmPerYear": True}, "Km om året skal være et tal."),
+    ({"kmPerYear": ""}, "Km om året skal være et tal."),           # an empty field on the form
+    ({"evBattery": None}, "Elbil 1's batteri skal være et tal."),     # what the browser makes of letters
     ({"petrolKmL": 99}, "Benzinbilens km/l skal være mellem 4 og 50."),
 ])
 def test_a_car_setting_out_of_bounds_is_refused(patch, problem):
@@ -365,7 +389,7 @@ def test_the_log_is_worked_out_with_the_persons_own_cars(client, family):
     other = family.get("/api/s/cars/log").json()
     assert other["profile"]["petrolKmL"] == 18 and other["customised"] is False   # the family has its own cars
     bad = client.put("/api/s/cars/profile", json={"evKwh": 100})
-    assert bad.status_code == 400 and bad.json()["detail"] == "Elbilens forbrug skal være mellem 8 og 40."
+    assert bad.status_code == 400 and bad.json()["detail"] == "Elbil 1's forbrug skal være mellem 8 og 40."
     assert client.delete("/api/s/cars/profile").json()["profile"]["petrolKmL"] == 18
 
 
@@ -393,8 +417,22 @@ def test_the_overview_shows_the_newest_day_and_asks_no_one(client, monkeypatch):
     monkeypatch.setattr(source, "fetch", nobody)
     block = client.get("/api/overview").json()["blocks"]["cars"]
     assert block["day"] == _today() and block["temp"] == -5.0
-    assert block["rangeKm"] < block["mildRangeKm"]
-    assert {"ev", "evArrival", "petrol", "diesel"} <= set(block)
+    assert block["rangeKm"] < block["mildRangeKm"] and block["range2Km"] < block["mildRange2Km"]
+    assert {"ev", "evArrival", "ev2", "petrol", "diesel"} <= set(block)
+    assert block["names"] == {"ev": "Elbil 1", "ev2": "Elbil 2", "petrol": "Benzinbil", "diesel": "Dieselbil"}
+
+
+def test_the_list_of_electric_cars_comes_from_open_ev_data(client):
+    found = client.get("/api/s/cars/evs").json()
+    assert found["source"].startswith("Open EV Data") and len(found["cars"]) > 700
+    assert all(8 <= c["kwh"] <= 40 and 10 <= c["battery"] <= 200 and c["brand"] and c["model"] for c in found["cars"])
+    skoda = {c["model"] for c in found["cars"] if c["brand"] == "Skoda"}
+    assert "Enyaq 85x" in skoda, "a common car in Denmark is on the list"
+    assert not {"85x", "coupe 60"} & skoda, "and not again under a trim that lost its name"
+    enyaq = [c for c in found["cars"] if c["brand"] == "Skoda" and c["model"].startswith("Enyaq")]
+    r = client.put("/api/s/cars/profile", json={"ev2Model": enyaq[0]["id"], "ev2Name": f"Skoda {enyaq[0]['model']}",
+                                                "ev2Kwh": enyaq[0]["kwh"], "ev2Battery": enyaq[0]["battery"]})
+    assert r.status_code == 200 and r.json()["profile"]["ev2Model"] == enyaq[0]["id"]
 
 
 def test_an_empty_log_says_so(client):
@@ -422,3 +460,50 @@ def test_a_section_turned_off_takes_its_api_and_block_with_it(client):
     client.put("/api/admin/setup", json={"sectionsOff": ["cars"]})
     assert client.get("/api/s/cars/log").status_code in (403, 404)
     assert "cars" not in client.get("/api/overview").json()["blocks"]
+
+
+def _catalogue_tool():
+    import importlib.util
+    from pathlib import Path
+    path = Path(__file__).resolve().parents[2] / "tools" / "ev_catalogue.py"
+    spec = importlib.util.spec_from_file_location("ev_catalogue", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_catalogue_keeps_cars_with_both_figures_and_drops_names_that_were_lost():
+    def car(n, model, variant="", year=2023, battery=77, kwh=17.0, kind="car"):
+        return {"id": f"00000000-0000-0000-0000-{n:012d}", "brand": "Mærke", "model": model, "variant": variant,
+                "release_year": year, "usable_battery_size": battery, "vehicle_type": kind,
+                "energy_consumption": {"average_consumption": kwh}}
+    rows = [
+        car(1, "Enyaq", "85x"),
+        car(2, "85x"),                                 # the same car, its name lost
+        car(3, "Enyaq Coupe", "60", battery=58),
+        car(4, "coupe 60", battery=58),                # a body style where the name was
+        car(5, "54kwh", battery=50.8),                 # the battery where the name was
+        car(6, "ID.3 Pro Performance", year=2022, battery=58),
+        car(7, "pro performance", year=2021, battery=58),  # small letters: a trim that lost its name
+        car(8, "Q4 Sportback e-tron 35", battery=52),
+        car(9, "sportbacketron 35", year=2021, battery=52),
+        car(10, "e-208", battery=46.3),                # small letters, and a name of its own
+        car(11, "Enyaq", "85x"),                       # twice in the data
+        car(12, "Roadster", kwh=55.0),                 # not a real consumption
+        car(13, "Scooter", kind="motorbike"),
+        car(14, "Mystery", battery=None),
+        car(15, "SUV"),                                # only a body style: nothing to tell it by
+    ]
+    out = _catalogue_tool().convert({"data": rows, "meta": {"updated_at": "2025-04-12T15:03:50Z"}})
+    assert [c["model"] for c in out["cars"]] == ["e-208", "Enyaq 85x", "Enyaq Coupe 60", "ID.3 Pro Performance",
+                                                  "Q4 Sportback e-tron 35"]
+    assert out["updatedAt"] == "2025-04-12T15:03:50Z" and out["source"].startswith("Open EV Data")
+    assert out["cars"][1] == {"id": "00000000-0000-0000-0000-000000000001", "brand": "Mærke", "model": "Enyaq 85x",
+                              "year": 2023, "battery": 77.0, "kwh": 17.0}
+
+
+def test_the_catalogue_comes_with_its_licence():
+    from pathlib import Path
+    folder = Path(__file__).resolve().parents[1] / "app" / "sections" / "cars"
+    licence = (folder / "EVS_LICENSE.txt").read_text(encoding="utf-8")
+    assert "Open EV Data (https://github.com/KilowattApp/open-ev-data)" in licence and "MIT" in licence

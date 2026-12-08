@@ -205,16 +205,18 @@ export function Overview({ user, theme, onAuthLost }: { user: User; theme: strin
                   {b.cars.day ? (
                     <>
                       <dl className="mix cars-mix">
-                        <dt><LineKey car="ev" />Elbil</dt><dd>{carKr(b.cars.ev)}</dd>
-                        <dt><LineKey car="evArrival" />Elbil, lader kl. 17</dt><dd>{carKr(b.cars.evArrival)}</dd>
-                        <dt><LineKey car="petrol" />Benzin</dt><dd>{carKr(b.cars.petrol)}</dd>
-                        <dt><LineKey car="diesel" />Diesel</dt><dd>{carKr(b.cars.diesel)}</dd>
+                        <dt><LineKey colour="ev" />{b.cars.names?.ev ?? 'Elbil 1'}</dt><dd>{carKr(b.cars.ev)}</dd>
+                        {b.cars.ev2On && <><dt><LineKey colour="ev2" />{b.cars.names?.ev2 ?? 'Elbil 2'}</dt><dd>{carKr(b.cars.ev2)}</dd></>}
+                        <dt><LineKey colour="petrol" />{b.cars.names?.petrol ?? 'Benzinbil'}</dt><dd>{carKr(b.cars.petrol)}</dd>
+                        <dt><LineKey colour="diesel" />{b.cars.names?.diesel ?? 'Dieselbil'}</dt><dd>{carKr(b.cars.diesel)}</dd>
                       </dl>
                       <p className="note">
                         Pr. 100 km {dayName(b.cars.day, now).toLowerCase()}
-                        {b.cars.temp != null && `, ${one(b.cars.temp)} °C`}.
+                        {b.cars.temp != null && `, ${one(b.cars.temp)} °C`}, {b.cars.ev2On ? 'elbilerne' : 'elbilen'} ladet i de billigste timer.
                         {b.cars.rangeKm != null && b.cars.mildRangeKm != null && (b.cars.evCold ?? 0) > 0.005 &&
-                          ` Elbilen kører ${whole(b.cars.rangeKm)} km på en opladning, ${whole(b.cars.mildRangeKm)} km i mildt vejr.`}
+                          ` ${b.cars.names?.ev ?? 'Elbil 1'} kører ${whole(b.cars.rangeKm)} km på en opladning, ${whole(b.cars.mildRangeKm)} km i mildt vejr.`}
+                        {b.cars.ev2On && b.cars.range2Km != null && b.cars.mildRange2Km != null && (b.cars.evCold ?? 0) > 0.005 &&
+                          ` ${b.cars.names?.ev2 ?? 'Elbil 2'} kører ${whole(b.cars.range2Km)} km, ${whole(b.cars.mildRange2Km)} km i mildt vejr.`}
                       </p>
                     </>
                   ) : <p className="empty">Loggen starter, når priserne er hentet.</p>}

@@ -311,31 +311,59 @@ await page.click('dialog button:has-text("Luk")')
 
 // ---- Bilregnskab: a log day by day, from the pumps, the power prices and the cold -------
 const carCost = (name) => page.textContent(`.cars-tile:has(.cars-name:text-is("${name}")) .cars-cost`)
+const saveCars = async () => {                      // the status line stays from the save before
+  const answer = page.waitForResponse((r) => r.url().endsWith('/api/s/cars/profile') && r.request().method() === 'PUT')
+  await page.click('button:has-text("Gem bilerne")')
+  await (await answer).finished()
+  await page.waitForTimeout(150)
+}
 for (let tries = 0; tries < 15; tries += 1) {
   await go('bilregnskab')
   await page.waitForSelector('.cars-today .cars-cost')
-  if (/\d/.test(await carCost('Elbil'))) break
+  if (/\d/.test(await carCost('Elbil 1'))) break
   await page.waitForTimeout(1000)                  // the job fetches the tariff Admin chose
 }
 const costs = await page.locator('.cars-tile .cars-cost').allTextContents()
-check(costs.length === 3 && costs.every((c) => /^\d+ kr$/.test(c)), `Bilregnskab shows what 100 km cost today: ${costs.join(', ')}`)
+check(costs.length === 4 && costs.every((c) => /^\d+ kr$/.test(c)),
+  `Bilregnskab shows what 100 km cost today in two electric cars, a petrol and a diesel car: ${costs.join(', ')}`)
 check((await page.textContent('.cars-cold')).includes('°C'), 'with the day\'s temperature and what the cold does')
-check(await page.locator('.cars-legend li').count() === 4, 'the chart has a legend for the four lines')
+check(await page.locator('.cars-legend li').count() === 4, 'the chart has a legend for the four cars')
 check(await page.locator('.cars-chart svg .cars-dot').count() >= 4, 'and draws every car')
+await page.check('.cars-toggle input')
+check(await page.locator('.cars-legend li').count() === 6 && await page.locator('.cars-chart svg .cars-line.arrival, .cars-chart svg .cars-dot.arrival').count() >= 2,
+  'charging on coming home adds a dashed line for each electric car')
+await page.uncheck('.cars-toggle input')
 check(await page.locator('.cars-table tbody tr').count() >= 3, 'the totals and the log day by day')
 check((await page.textContent('.cars-how')).includes('Eksempel Net A/S, Nettarif C'), 'the power price says which tariff it has')
-const petrolBefore = await carCost('Benzin')
-await page.locator('fieldset:has(legend:text-is("Benzinbil")) input').first().fill('9')
-await page.click('button:has-text("Gem bilerne")')
-await page.waitForSelector('text=Gemt. Hele loggen er regnet om.')
-check(await carCost('Benzin') !== petrolBefore, 'a car changed changes the whole log')
-await page.locator('fieldset:has(legend:text-is("Benzinbil")) input').first().fill('99')
-await page.click('button:has-text("Gem bilerne")')
+check(await page.locator('.cars-how a[href="https://github.com/KilowattApp/open-ev-data"]').count() === 1, 'the list of electric cars names where it is from')
+const second = page.locator('fieldset:has(legend:text-is("Elbil 2"))')
+await second.locator('label:has-text("Mærke fra listen") select').selectOption('Skoda')
+const models = second.locator('label:has-text("Model") select')
+await models.selectOption(await models.locator('option', { hasText: 'Enyaq 85x' }).first().getAttribute('value'))
+const chosenName = await second.locator('label:has-text("Navn") input').inputValue()
+check(chosenName === 'Skoda Enyaq 85x' && Number(await second.locator('label:has-text("Forbrug") input').inputValue()) > 8,
+  `a car chosen from the list fills in its name and figures: ${chosenName}`)
+await saveCars()
+check(/\d/.test(await carCost('Skoda Enyaq 85x')) && await page.locator('.cars-legend li:has-text("Skoda Enyaq 85x")').count() === 1,
+  'and the page goes by that name')
+await second.locator('label:has-text("Forbrug") input').fill('19')
+check(await models.inputValue() === '', 'a figure of one\'s own lets go of the list\'s car')
+await second.locator('label:has-text("Batteri") input').fill('72.5')       // between the arrows' steps
+const petrolKmL = page.locator('fieldset:has(legend:text-is("Benzinbil")) label:has-text("km/l") input')
+const petrolBefore = await carCost('Benzinbil')
+await petrolKmL.fill('9')
+await saveCars()
+check(await page.isVisible('text=Gemt. Hele loggen er regnet om.') && await second.locator('label:has-text("Batteri") input').inputValue() === '72.5',
+  'the page says it saved, a figure between the arrows\' steps too')
+check(await carCost('Benzinbil') !== petrolBefore, 'a car changed changes the whole log')
+await petrolKmL.fill('99')
+await saveCars()
 await page.waitForSelector('.cars-setup .problem:has-text("Benzinbilens km/l skal være mellem 4 og 50.")')
 check(true, 'a consumption out of bounds is refused in words')
 await page.click('button:has-text("Brug typiske biler")')
 await page.waitForSelector('text=Tilbage til typiske biler.')
-check(await carCost('Benzin') === petrolBefore, 'and the typical cars come back')
+check(await carCost('Benzinbil') === petrolBefore && await page.locator('.cars-tile .cars-name:text-is("Elbil 2")').count() === 1,
+  'and the typical cars come back')
 await shot('bilregnskab')
 
 await go('aktier')

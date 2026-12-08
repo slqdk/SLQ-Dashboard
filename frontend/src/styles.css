@@ -88,13 +88,16 @@
   --kind-112: #f0a29c;
   --kind-trafik: #d9b56c;
   --kind-politi: #9cc2ec;
-  /* Bilregnskab's three cars: the dataviz palette's first three slots, its dark steps here and
-     in vs-dark, its light ones in the light themes. Checked with the palette validator on each
-     theme's --panel, all pairs: on the light panels they sit below 3:1, so the lines carry
-     their names at the end and every value is in the table under the chart. */
+  /* Bilregnskab's four cars, in the order their lines are drawn: the dataviz palette's first
+     four slots, its dark steps here and in vs-dark, its light ones in the light themes. Checked
+     with the palette validator on each theme's --panel, adjacent pairs as for lines: on the
+     light panels some sit below 3:1, so the lines carry their names at the end and every value
+     is in the tables under the chart. An electric car charged on coming home is its own colour,
+     dashed. */
   --car-ev: #338ced;
-  --car-petrol: #e76624;
-  --car-diesel: #00a888;
+  --car-ev2: #e76624;
+  --car-petrol: #00a888;
+  --car-diesel: #d28e05;
 
   --night: #05101a;
   --grid: #1a2c38;
@@ -694,7 +697,7 @@ details ol { list-style: decimal; padding-left: 18px; margin: 6px 0; }
 .cars-page > section { margin-bottom: 16px; }
 .cars-panel { padding: 14px 18px 16px; background: var(--panel); border-radius: var(--radius); }
 .cars-panel > h2 { margin: 0 0 10px; }
-.cars-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.cars-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
 .cars-tile { padding: 10px 14px 12px; border: 1px solid var(--rule); border-radius: var(--radius-small); }
 .cars-tile p { margin: 0; }
 .cars-tile .meta { display: block; margin-top: 4px; font-size: 14px; }
@@ -703,16 +706,15 @@ details ol { list-style: decimal; padding-left: 18px; margin: 6px 0; }
 .cars-cold { margin: 12px 0 0; }
 .car-key { flex: none; vertical-align: middle; margin-right: 6px; }
 .car-key line { stroke-width: 2.5; stroke-linecap: round; }
-.car-ev line, .cars-line.car-ev { stroke: var(--car-ev); }
-.car-petrol line, .cars-line.car-petrol { stroke: var(--car-petrol); }
-.car-diesel line, .cars-line.car-diesel { stroke: var(--car-diesel); }
+.car-ev { --car: var(--car-ev); }
+.car-ev2 { --car: var(--car-ev2); }
+.car-petrol { --car: var(--car-petrol); }
+.car-diesel { --car: var(--car-diesel); }
+.car-key line, .cars-line { stroke: var(--car); }
 .car-key.arrival line, .cars-line.arrival { stroke-dasharray: 5 4; }
 .cars-line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-.cars-dot { stroke: var(--panel); stroke-width: 2; }
-.cars-dot.car-ev { fill: var(--car-ev); }
-.cars-dot.car-petrol { fill: var(--car-petrol); }
-.cars-dot.car-diesel { fill: var(--car-diesel); }
-.cars-dot.arrival { fill: var(--panel); stroke: var(--car-ev); }
+.cars-dot { fill: var(--car); stroke: var(--panel); stroke-width: 2; }
+.cars-dot.arrival { fill: var(--panel); stroke: var(--car); }
 .cars-chart > svg { display: block; touch-action: pan-y; }
 .cars-grid { stroke: var(--rule); stroke-width: 1; }
 .cars-cursor { stroke: var(--faint); stroke-width: 1; }
@@ -725,9 +727,16 @@ details ol { list-style: decimal; padding-left: 18px; margin: 6px 0; }
 .cars-scroll { overflow-x: auto; }
 .cars-table th .car-key { margin-right: 4px; }
 .cars-setup > .note { margin: 0 0 10px; }
+.cars-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; margin-bottom: 10px; }
+.cars-head > h2 { margin: 0; }
+.cars-toggle { font-size: 14px; }
+.cars-picker { display: grid; gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--rule); }
+.cars-picker select { width: 100%; }
+.cars-picker .meta { margin: 0; font-size: 14px; }
 .cars-form { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); align-items: start; }
 .cars-how ul { margin: 0; padding-left: 18px; }
 .cars-how li + li { margin-top: 6px; }
+.cars-how a { overflow-wrap: anywhere; }
 .cars-sources { flex-direction: column; margin-top: 12px; padding-left: 0; }
 .cars-sources li { display: flex; align-items: center; gap: 8px; }
 .week-list { min-width: 0; align-self: start; font-size: 13px; line-height: 1.25; }

@@ -1,6 +1,6 @@
 # SLQ Dashboard: plan and status
 
-Last updated 2026-12-07. Read this before changing anything.
+Last updated 2026-12-08. Read this before changing anything.
 
 ## Decided by Søren (2026-11-06, 2026-12-06)
 
@@ -17,6 +17,7 @@ Last updated 2026-12-07. Read this before changing anything.
 | The map | "Modificeret til den her app": built into the dashboard, not dk-live in a frame, with the API keys entered again in Admin. Only things from the last 6 hours, with a toggle for each layer under Admin → Opsætning → DK live og kortet. Only Denmark and Germany down to Hamburg: no further out and no dragging across Europe |
 | Aktier | A weekly graph of what he holds |
 | Bilregnskab, 2026-12-07 | "Elbil vs benzin vs diesel driftsomkostninger" in its own menu, "taget så mange faktorer i betragtning som vi har adgang til", as "en log dag for dag fra nu af og frem for at følge med i udviklingen". The temperature because "specielt elbiler kører ikke så langt i koldt vejr" |
+| Bilregnskab, 2026-12-08 | "2 el forskellige biler på grafen", chosen from a database as a drop-down, "så man har et valg imellem selv og indtaste data, og vælge dem fra dropdown". He pointed to EV Database's consumption cheatsheet; its terms forbid automated collection and private applications, so the list is Open EV Data's (MIT with attribution) |
 | Target | Desktop PCs. Phones only have to work |
 | Platform | A new system of its own, in its own Proxmox container |
 | FamilyLog | The new system reads FamilyLog through an API. It can search, never post |
@@ -63,7 +64,7 @@ section registry, `update.sh`), same as SLQ Hub and FamilyLog.
 | Musik | Built (0.9.0) against Y2KMusicServer 1.2.1's own code, run against a stand-in: what plays, play, pause with a fade, next, volume, a playlist now, cast speakers, and the sound in the browser |
 | Printere | Built. One MQTT connection per printer, read only. Run against `tools/mock_printer.py`, never a real printer |
 | Kameraer | Built. Pictures every 5 seconds, live video in H.264 through the login, go2rtc behind it. Run in Chrome against real go2rtc and an RTSP test source, never a real C200 |
-| Bilregnskab | Built (0.11.0): a row a day from the first day, the costs worked out with each person's cars. Run against stand-ins; the three sources' answers were read from the real services when it was built |
+| Bilregnskab | Built (0.11.0): a row a day from the first day, the costs worked out with each person's cars. Two electric cars since 0.12.0, picked from Open EV Data's list or typed in. Run against stand-ins; the three sources' answers were read from the real services when it was built |
 | Aktier | Works from Nordnet's CSV export, run on a real one: holdings, average cost, dividends and results per year, and the week as one line for all holdings with a sparkline for each. Prices from Yahoo, run on the real holdings: 10 of 11 found |
 
 ### How Printere and Kameraer work
@@ -218,14 +219,30 @@ skip their turns. Nothing is deleted, and who was given it is kept for when it c
 Kalender and FamilyLog still write to LogMyLife while it is off, so it has everything when
 it is turned on. A new install starts with SLQ DL and LogMyLife off.
 
-## Bilregnskab (0.11.0)
-What 100 km costs in an electric, a petrol and a diesel car, day by day from the day the
-section first ran. A row a day (`car_days`) keeps the raw figures: the pump prices seen
+## Bilregnskab (0.11.0, two electric cars since 0.12.0)
+What 100 km costs in two electric cars, a petrol and a diesel car, day by day from the day
+the section first ran. A row a day (`car_days`) keeps the raw figures: the pump prices seen
 through the day, the mean temperature at home, and the 24 hours' spot prices and charges.
 The costs are worked out when asked for, with the asker's own cars (`model.py`), so a
 corrected car corrects the whole log. Each person has their own cars; until they change
-them, typical ones: 17 kWh per 100 km, and 18 and 22 km/l, in mild weather, and 15,000 km a
-year. Petrol and diesel are given in km/l, as Danes give them (Søren: "Lav indstilling om til km/L").
+them, typical ones: 17 and 15 kWh per 100 km (the first with a heat pump), and 18 and 22 km/l,
+in mild weather, and 15,000 km a year. Petrol and diesel are given in km/l, as Danes give them
+(Søren: "Lav indstilling om til km/L"). Each car has a name of its own, which the page goes by;
+the second electric car can be taken off the chart. A profile from before is read with the new
+keys filled in, and 0.11.0's l/100 km as km/l.
+
+- **The list of electric cars.** `evs.json`, made by `tools/ev_catalogue.py` from Open EV Data
+  (github.com/KilowattApp/open-ev-data, data of 2025-04-12): the cars with a usable battery and an
+  average consumption from real driving, about 830 of them. EV Database, which Søren pointed to, was
+  not used: its data are for registered companies and its terms forbid automated collection. Open EV
+  Data is MIT with an attribution requirement: its licence is beside the file (`EVS_LICENSE.txt`) and
+  the page names it with a link. Some of its rows lost the model's name and kept only the trim
+  ("85x", "coupe 60", "54kwh"), beside the same car in full; the converter leaves those out. The
+  form picks brand, then model, which fills in the name, consumption and battery; a figure typed
+  over it lets go of the model, and the figures are always the person's to correct. The list's
+  consumption is an average over the year, so it can sit a little above the mild weather's, and the
+  page says so. The form leaves the arrows' steps to the arrows: 72.5 kWh is fine, and the server
+  says in words what is not.
 
 - **Pump prices.** Since 1 January 2026 the fuel companies must publish their pump prices
   online as they change (the price-marking order; KFST's guidance recommends a JSON API).
@@ -239,19 +256,21 @@ year. Petrol and diesel are given in km/l, as Danes give them (Søren: "Lav inds
   tariff's rows are asked for once a day and kept over a restart. The power company's own
   addition is a number in Admin. All with 25 % VAT. Two ways to charge, side by side: in
   the cheapest hours the car is at home (17–07), and at once on coming home at 17, when
-  Tarifmodel 3.0's peak tariff is on. Fixed fees per month do not depend on the kWh and
-  are left out.
+  Tarifmodel 3.0's peak tariff is on: a dashed line per electric car, shown when
+  asked for (the choice is the browser's). Both cars share the charger at home, and each pays
+  for its own kWh. Fixed fees per month do not depend on the kWh and are left out.
 - **Cold.** An electric car goes shorter in winter: FDM measures 20–30 % more consumption.
   The model adds up to 25 % at −5 °C (15 % with a heat pump), evenly from 15 °C down and on
   to −15 °C, and 6 % for petrol and diesel. Estimates on FDM's basis, said on the page.
 - **Temperature.** Open-Meteo, the hours of yesterday and today at home, every three hours.
 
-The page shows today's cost per 100 km in each car and the range on a charge, a chart day
-by day, what the logged days cost at the person's km a year and a whole month by month's
-average, the log as a table, the cars, and how it is counted with each source's status. The
-chart's three colours are the dataviz palette's first three slots, checked per theme on its
-panel: below 3:1 on the light panels, so each line has its name at its end and every value
-is in the tables.
+The page shows today's cost per 100 km in each car and each electric car's range on a
+charge, a chart day by day, what the logged days cost at the person's km a year and a whole
+month by month's average, the log as a table, the cars, and how it is counted with each
+source's status. The chart's four colours are the dataviz palette's first four slots in the
+order the lines are drawn, checked per theme on its panel, adjacent pairs as for lines: some sit
+below 3:1 on the light panels, so each line has its name at its end and every value is in the
+tables. The overview has each car's cost today and, in the cold, the electric cars' range.
 
 ## Not verified
 

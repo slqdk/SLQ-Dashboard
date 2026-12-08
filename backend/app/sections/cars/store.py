@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
+from functools import lru_cache
+from pathlib import Path
 
 from ...core import db, settings
 from . import model
@@ -47,6 +49,7 @@ CREATE TABLE IF NOT EXISTS car_state (
 """
 
 SHOWN_DAYS = 400
+CATALOGUE = Path(__file__).with_name("evs.json")
 
 
 def migrate_1(con) -> None:
@@ -190,8 +193,16 @@ def overview(me: dict) -> dict:
     if not recent:
         return {"day": None}
     newest = model.day_costs(recent[-1], cars, markup())
-    return {**{k: newest[k] for k in ("day", "temp", "rangeKm", "ev", "evArrival", "petrol", "diesel", "evCold")},
-            "mildRangeKm": model.range_km(cars, None)}
+    shown = ("day", "temp", "rangeKm", "range2Km", "ev", "evArrival", "ev2", "ev2Arrival", "petrol", "diesel", "evCold")
+    return {**{k: newest[k] for k in shown},
+            "names": {car: cars[f"{car}Name"] for car in ("ev", "ev2", "petrol", "diesel")}, "ev2On": cars["ev2On"],
+            "mildRangeKm": model.range_km(cars, None), "mildRange2Km": model.range_km(cars, None, 2)}
+
+
+@lru_cache(maxsize=1)
+def catalogue() -> dict:
+    """Open EV Data's electric cars, for the drop-down (tools/ev_catalogue.py makes the file)."""
+    return json.loads(CATALOGUE.read_text(encoding="utf-8"))
 
 
 def setup_status() -> dict:

@@ -339,27 +339,39 @@ export interface MusicTubeJobs {
   downloads: { id: string; title: string; state: string; percent: number; track: number | null }[]
 }
 
-/** Bilregnskab: one person's cars. The electric car's kWh are per 100 km, the others' km per litre,
- *  all in mild weather. */
+/** Bilregnskab: one person's cars. The electric cars' kWh are per 100 km, the others' km per
+ *  litre, all in mild weather. A model id is Open EV Data's, when the car was chosen from its list. */
 export interface CarProfile {
   kmPerYear: number
+  evName: string
+  evModel: string
   evKwh: number
   evBattery: number
   evHeatPump: boolean
+  evFixed: number
+  ev2On: boolean
+  ev2Name: string
+  ev2Model: string
+  ev2Kwh: number
+  ev2Battery: number
+  ev2HeatPump: boolean
+  ev2Fixed: number
   chargerKw: number
   chargeLoss: number
   homeShare: number
   publicPrice: number
+  petrolName: string
   petrolKmL: number
-  dieselKmL: number
-  evFixed: number
   petrolFixed: number
+  dieselName: string
+  dieselKmL: number
   dieselFixed: number
 }
 
-export type Car = 'ev' | 'evArrival' | 'petrol' | 'diesel'
+export type Car = 'ev' | 'evArrival' | 'ev2' | 'ev2Arrival' | 'petrol' | 'diesel'
 
-/** One day of the log, worked out with the person's cars: kr per 100 km in each. */
+/** One day of the log, worked out with the person's cars: kr per 100 km in each. The second
+ *  electric car's figures are null when it is switched off. */
 export interface CarDay extends Record<Car, number | null> {
   day: string
   temp: number | null
@@ -370,10 +382,15 @@ export interface CarDay extends Record<Car, number | null> {
   spot: number | null
   elSmart: number | null
   elArrival: number | null
+  el2Smart: number | null
+  el2Arrival: number | null
   evKwh: number
   evCold: number
-  fuelCold: number
   rangeKm: number
+  ev2Kwh: number | null
+  ev2Cold: number | null
+  range2Km: number | null
+  fuelCold: number
 }
 
 export interface CarMonth extends Record<Car, number | null> {
@@ -381,6 +398,8 @@ export interface CarMonth extends Record<Car, number | null> {
   days: number
   evMonth: number | null
   evArrivalMonth: number | null
+  ev2Month: number | null
+  ev2ArrivalMonth: number | null
   petrolMonth: number | null
   dieselMonth: number | null
 }
@@ -401,14 +420,27 @@ export interface CarLog {
   sources: CarSource[]
 }
 
+/** Open EV Data's electric cars, for the drop-down. */
+export interface EvCatalogue {
+  source: string
+  updatedAt: string | null
+  cars: { id: string; brand: string; model: string; year: number | null; battery: number; kwh: number }[]
+}
+
 export interface CarOverview {
   day: string | null
   temp?: number | null
+  names?: { ev: string; ev2: string; petrol: string; diesel: string }
+  ev2On?: boolean
   rangeKm?: number
   mildRangeKm?: number
+  range2Km?: number | null
+  mildRange2Km?: number
   evCold?: number
   ev?: number | null
   evArrival?: number | null
+  ev2?: number | null
+  ev2Arrival?: number | null
   petrol?: number | null
   diesel?: number | null
 }
