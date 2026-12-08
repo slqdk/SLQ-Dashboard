@@ -121,23 +121,10 @@ export function runs(days: CarDay[], car: Car, at: (day: string) => number): [nu
   return out
 }
 
-/** Labels at the lines' ends, moved apart until none overlaps. */
-export function spread(ys: number[], gap: number): number[] {
-  const order = ys.map((y, i) => [y, i]).sort((a, b) => a[0] - b[0])
-  const placed: number[] = new Array(ys.length)
-  let last = -Infinity
-  for (const [y, i] of order) {
-    const at = Math.max(y, last + gap)
-    placed[i] = at
-    last = at
-  }
-  return placed
-}
-
 const DAY_MS = 86_400_000
 const HEIGHT = 250
 const LEFT = 44
-const RIGHT = 140
+const RIGHT = 24              // room for the last day's date; the names and figures are under the chart
 const TOP = 14
 const BOTTOM = 24
 
@@ -155,11 +142,6 @@ function CostChart({ days, lines, top, title }: { days: CarDay[]; lines: Line[];
   const ticks = Array.from({ length: Math.floor(top / step) + 1 }, (_, i) => i * step)
   const y = (v: number) => TOP + (1 - v / top) * (HEIGHT - TOP - BOTTOM)
   const day = days[hover ?? days.length - 1]
-  const ends = lines.map((l) => {
-    const last = [...days].reverse().find((d) => d[l.car] != null)
-    return { ...l, value: last?.[l.car] ?? null, x: last ? x(at(last.day)) : 0 }
-  }).filter((e) => e.value != null)
-  const labelled = spread(ends.map((e) => y(e.value as number)), 15)
   const labelEvery = Math.max(1, Math.ceil(days.length / Math.max(2, Math.floor(plot / 90))))
 
   const move = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -200,9 +182,6 @@ function CostChart({ days, lines, top, title }: { days: CarDay[]; lines: Line[];
         )))}
         {lines.map((l) => day[l.car] != null && (
           <circle key={l.car} className={`cars-dot ${keyClass(l.colour, l.arrival)}`} cx={x(at(day.day))} cy={y(day[l.car] as number)} r={4} />
-        ))}
-        {ends.map((e, i) => (
-          <text key={e.car} x={e.x + 8} y={labelled[i] + 4} className="cars-end">{e.short} {whole(e.value as number)}</text>
         ))}
       </svg>
       <div className="cars-tip" aria-live="polite">

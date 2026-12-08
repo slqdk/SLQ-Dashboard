@@ -300,8 +300,9 @@ charge and what the electric car saves; a chart day by day; what the logged days
 group's km a year and a whole month by month's average; the log as a table; the cars; and how it
 is counted with each source's status. The colours are by kind, the same in both groups: the
 electric car the dataviz palette's first slot and the fuel car its second, checked per theme on
-its panel. The fuel car's sits below 3:1 on the light panels, so each line has its name at its
-end and every value is in the tables. The overview has each group's two cars today and what the
+its panel. The fuel car's sits below 3:1 on the light panels, so the legend names each line, the
+day's figures are under the chart and every value is in the tables. The lines carry no labels at
+their ends (Søren: "Det er nok at den står nedenunder"). The overview has each group's two cars today and what the
 electric car saves.
 
 ## Not verified

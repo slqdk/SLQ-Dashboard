@@ -92,8 +92,8 @@
      and the secondary group, as each group's chart compares the two: the dataviz palette's first
      two slots, its dark steps here and in vs-dark, its light ones in the light themes. Checked
      with the palette validator on each theme's --panel: on the light panels the fuel car's sits
-     below 3:1, so the lines carry their names at the end and every value is in the tables. An
-     electric car charged on coming home is its own colour, dashed. */
+     below 3:1, so the legend names each line, and the day's figures are under the chart and every
+     value is in the tables. An electric car charged on coming home is its own colour, dashed. */
   --car-ev: #338ced;
   --car-fuel: #e76624;
 
@@ -715,7 +715,6 @@ details ol { list-style: decimal; padding-left: 18px; margin: 6px 0; }
 .cars-grid { stroke: var(--rule); stroke-width: 1; }
 .cars-cursor { stroke: var(--faint); stroke-width: 1; }
 .cars-tick { fill: var(--faint); font: 400 11.5px var(--text); }
-.cars-end { fill: var(--paper); font: 600 12.5px var(--text); }
 .cars-legend, .cars-sources { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0 0 6px; padding: 0; list-style: none; color: var(--mute); font-size: 14px; }
 .cars-legend li { display: flex; align-items: center; }
 .cars-tip { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin-top: 4px; font-size: 14px; font-variant-numeric: tabular-nums; }

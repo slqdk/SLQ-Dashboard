@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { CarDay, CarProfile } from '../core/types'
-import { groupsOf, linesFor, runs, savedInMonth, savedSoFar, saving, savingWords, spread } from './Cars'
+import { groupsOf, linesFor, runs, savedInMonth, savedSoFar, saving, savingWords } from './Cars'
 
 const day = (date: string, ev: number | null, fuel: number | null = 80): CarDay => ({
   day: date, temp: 0, rain: 0, snow: 0, petrolPrice: 13.5, dieselPrice: 12.3, spot: 0.5, elSmart: 1, elArrival: 3,
@@ -22,11 +22,6 @@ describe('the chart of the log', () => {
     const at = (d: string) => Number(d.slice(8)) - 7
     expect(runs(days, 'ev', at)).toEqual([[[0, 20]], [[2, 22], [3, 24]]])
     expect(runs(days, 'fuel', at)).toEqual([[[0, 80], [1, 80], [2, 80], [3, 80]]])
-  })
-
-  it('moves the end labels apart until none overlaps, keeping their order', () => {
-    expect(spread([100, 104, 50], 15)).toEqual([100, 115, 50])
-    expect(spread([10, 10, 10], 12)).toEqual([10, 22, 34])
   })
 })
 
