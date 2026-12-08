@@ -313,12 +313,17 @@ await page.click('dialog button:has-text("Luk")')
 const today = (title) => page.locator(`.cars-today .cars-group:has(h3:text-matches("^${title}"))`)
 const tileCost = (title, n) => today(title).locator('.cars-tile').nth(n).locator('.cars-cost').textContent()
 const tileName = (title, n) => today(title).locator('.cars-tile').nth(n).locator('.cars-name').textContent()
-const form = (title) => page.locator(`.cars-setup .cars-group:has(h3:text-is("${title}"))`)
+const form = (title) => page.locator(`dialog.cars-dialog .cars-group:has(h3:text-is("${title}"))`)
 const part = (title, legend) => form(title).locator(`fieldset:has(legend:text-is("${legend}"))`)
-const saveCars = async () => {                      // the status line stays from the save before
+const openCars = async () => {
+  await page.click('.section-actions button:has-text("Ret bilerne")')
+  await page.waitForSelector('dialog.cars-dialog[open]')
+}
+const saveCars = async (closes = true) => {
   const answer = page.waitForResponse((r) => r.url().endsWith('/api/s/cars/profile') && r.request().method() === 'PUT')
-  await page.click('button:has-text("Gem bilerne")')
+  await page.click('dialog.cars-dialog button:has-text("Gem bilerne")')
   await (await answer).finished()
+  if (closes) await page.waitForSelector('dialog.cars-dialog', { state: 'detached' })
   await page.waitForTimeout(150)
 }
 for (let tries = 0; tries < 15; tries += 1) {
@@ -348,13 +353,11 @@ check(await page.locator('.cars-table th:text-is("Elbilen sparer")').count() ===
   `the totals and the log day by day say what the electric car saved, each group in its own half: ${JSON.stringify(carHalves)}`)
 check((await page.textContent('.cars-how')).includes('Eksempel Net A/S, Nettarif C'), 'the power price says which tariff it has')
 check(await page.locator('.cars-how a[href="https://github.com/KilowattApp/open-ev-data"]').count() === 1, 'the list of electric cars names where it is from')
-await page.click('.cars-today button.link:has-text("Ret navne og tal")')
-await page.waitForTimeout(800)
-const carsForm = await page.evaluate(() => {
-  const box = document.getElementById('dine-biler').getBoundingClientRect()
-  return { top: box.top, bottom: box.bottom, height: innerHeight, hash: location.hash }
-})
-check(carsForm.top < carsForm.height && carsForm.bottom > 0 && carsForm.hash === '#/bilregnskab', '"Ret navne og tal" goes to the cars, on the same page')
+await openCars()
+check(await page.locator('dialog.cars-dialog fieldset label:has-text("Med på siden")').count() === 4, '"Ret bilerne" opens the cars in a popup, each car with its own switch')
+await page.keyboard.press('Escape')
+await page.waitForSelector('dialog.cars-dialog', { state: 'detached' })
+await openCars()
 const second = part('Sekundær bil', 'Elbil')
 await second.locator('label:has-text("Mærke fra listen") select').selectOption('Skoda')
 const models = second.locator('label:has-text("Model") select')
@@ -363,8 +366,10 @@ const chosenName = await second.locator('label:has-text("Navn") input').inputVal
 check(chosenName === 'Skoda Enyaq 85x' && Number(await second.locator('label:has-text("Forbrug") input').inputValue()) > 8,
   `a car chosen from the list fills in its name and figures: ${chosenName}`)
 await saveCars()
-check(await tileName('Sekundær bil', 0) === 'Skoda Enyaq 85x' && await page.locator('.cars-legend li:has-text("Skoda Enyaq 85x")').count() === 1,
-  'and the page goes by that name')
+check(await tileName('Sekundær bil', 0) === 'Skoda Enyaq 85x' && await page.locator('.cars-legend li:has-text("Skoda Enyaq 85x")').count() === 1
+  && await page.isVisible('.section-actions .status:has-text("Gemt. Hele loggen er regnet om.")'),
+  'saving closes the popup, and the page goes by that name and says it saved')
+await openCars()
 await second.locator('label:has-text("Forbrug") input').fill('19')
 check(await models.inputValue() === '', 'a figure of one\'s own lets go of the list\'s car')
 await second.locator('label:has-text("Batteri") input').fill('72.5')       // between the arrows' steps
@@ -373,23 +378,22 @@ const petrolCost = await tileCost('Primær bil', 1)
 await fuel.locator('label:has-text("Brændstof") select').selectOption('diesel')
 check(await fuel.locator('label:has-text("Navn") input').inputValue() === 'Dieselbil', 'a fuel car still called after its fuel follows the choice')
 await fuel.locator('label:has-text("km/l") input').fill('9')
-await saveCars()
-check(await page.isVisible('text=Gemt. Hele loggen er regnet om.') && await second.locator('label:has-text("Batteri") input').inputValue() === '72.5',
-  'the page says it saved, a figure between the arrows\' steps too')
-const fuelTile = await today('Primær bil').locator('.cars-tile').nth(1).textContent()
-check(fuelTile.includes('Diesel ') && await tileCost('Primær bil', 1) !== petrolCost, `the primary fuel car runs on diesel now, and the log follows: ${await tileCost('Primær bil', 1)}`)
 const fuelName = fuel.locator('label:has-text("Navn") input')
 await fuelName.fill('Volvo CX60 2.0')
 const asked = page.waitForResponse((r) => r.url().endsWith('/api/s/cars/log'))
 await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))     // the tab comes back
 await asked
 await page.waitForTimeout(200)
-check(await fuelName.inputValue() === 'Volvo CX60 2.0', 'the page asking again keeps a name being typed')
+check(await fuelName.inputValue() === 'Volvo CX60 2.0', 'the page asking again keeps a name being typed in the popup')
 await fuel.locator('label:has-text("Faste udgifter") input').fill('10000')
 await part('Primær bil', 'Kørsel').locator('label:has-text("Km om året") input').fill('20000')
 await saveCars()
+const fuelTile = await today('Primær bil').locator('.cars-tile').nth(1).textContent()
+check(fuelTile.includes('Diesel ') && await tileName('Primær bil', 1) === 'Volvo CX60 2.0' && await tileCost('Primær bil', 1) !== petrolCost,
+  `the primary fuel car runs on diesel and goes by its name, and the log follows: ${await tileCost('Primær bil', 1)}`)
+await openCars()
+check(await part('Sekundær bil', 'Elbil').locator('label:has-text("Batteri") input').inputValue() === '72.5', 'a figure between the arrows\' steps was saved')
 const farther = await tileCost('Primær bil', 1)
-check(await tileName('Primær bil', 1) === 'Volvo CX60 2.0', 'the fuel car goes by its name')
 await part('Primær bil', 'Kørsel').locator('label:has-text("Km om året") input').fill('10000')
 await saveCars()
 const nearer = await tileCost('Primær bil', 1)
@@ -399,16 +403,26 @@ check((await today('Primær bil').locator('.cars-tile').nth(1).textContent()).in
   && (await page.textContent('.cars-today .cars-group h3')).startsWith('Primær bil, 10.000 km')
   && (await page.locator('.cars-panel:has(h2:text-is("Hvad kørslen har kostet")) .cars-group h3').first().textContent()).startsWith('Primær bil, 10.000 km'),
   'and both of its cars drive those km')
-await fuel.locator('label:has-text("km/l") input').fill('99')
+await openCars()
+await part('Primær bil', 'Brændstofbil').locator('label:has-text("km/l") input').fill('99')
+await saveCars(false)
+await page.waitForSelector('dialog.cars-dialog .problem:has-text("Den primære brændstofbils km/l skal være mellem 4 og 50.")')
+check(true, 'a consumption out of bounds is refused in words, and the popup stays')
+await part('Primær bil', 'Brændstofbil').locator('label:has-text("km/l") input').fill('18')
+await part('Primær bil', 'Brændstofbil').locator('label:has-text("Med på siden") input').uncheck()
+check(await part('Primær bil', 'Brændstofbil').locator('label:has-text("km/l")').count() === 0, 'a car off the page folds its figures away')
 await saveCars()
-await page.waitForSelector('.cars-setup .problem:has-text("Den primære brændstofbils km/l skal være mellem 4 og 50.")')
-check(true, 'a consumption out of bounds is refused in words')
-await fuel.locator('label:has-text("km/l") input').fill('18')
-await form('Sekundær bil').locator('label:has-text("Med på siden") input').uncheck()
+check(await today('Primær bil').locator('.cars-tile').count() === 1 && await today('Primær bil').locator('.cars-diff').count() === 0
+  && (await legends()).join() === '1,2', 'a car can be left off the page, and its group shows the other alone')
+await openCars()
+await part('Sekundær bil', 'Elbil').locator('label:has-text("Med på siden") input').uncheck()
+await part('Sekundær bil', 'Brændstofbil').locator('label:has-text("Med på siden") input').uncheck()
 await saveCars()
-check(await page.locator('.cars-today .cars-group').count() === 1 && await page.locator('.cars-chart').count() === 1, 'the secondary car can be left out')
-await page.click('button:has-text("Brug typiske biler")')
-await page.waitForSelector('text=Tilbage til typiske biler.')
+check(await page.locator('.cars-today .cars-group').count() === 1 && await page.locator('.cars-chart').count() === 1, 'with both its cars off, a group leaves the page')
+await openCars()
+await page.click('dialog.cars-dialog button:has-text("Brug typiske biler")')
+await page.waitForSelector('dialog.cars-dialog', { state: 'detached' })
+await page.waitForSelector('.section-actions .status:has-text("Tilbage til typiske biler.")')
 check(await page.locator('.cars-today .cars-group').count() === 2 && await tileCost('Primær bil', 1) === petrolCost && await tileName('Primær bil', 1) === 'Benzinbil',
   'and the typical cars come back')
 await shot('bilregnskab')

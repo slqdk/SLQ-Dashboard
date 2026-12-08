@@ -720,7 +720,6 @@ details ol { list-style: decimal; padding-left: 18px; margin: 6px 0; }
 .cars-tip { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin-top: 4px; font-size: 14px; font-variant-numeric: tabular-nums; }
 .cars-tip span { display: inline-flex; align-items: center; color: var(--mute); }
 .cars-scroll { overflow-x: auto; }
-.cars-setup > .note { margin: 0 0 10px; }
 .cars-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; margin-bottom: 10px; }
 .cars-head > h2 { margin: 0; }
 .cars-toggle { font-size: 14px; }
@@ -749,12 +748,15 @@ details ol { list-style: decimal; padding-left: 18px; margin: 6px 0; }
 .cars-form { display: grid; gap: 16px; }
 .cars-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; align-items: start; }
 .cars-km { grid-column: 1 / -1; }
+/* The cars in their popup: the groups side by side in it, and the buttons always in view. */
+.cars-dialog > .note { margin-bottom: 12px; }
+.cars-dialog .cars-groups { grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); }
+.cars-dialog .dialog-actions { position: sticky; bottom: -20px; z-index: 1; margin: 0 -20px -20px; padding: 12px 20px 20px; background: var(--dialog); border-top: 1px solid var(--rule); }
 .cars-km label:not(.check) { max-width: 260px; }
 .cars-charging { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px 16px; }
 .cars-mini + .cars-mini { margin-top: 10px; }
 .cars-mini-head { color: var(--mute); font-size: 14px; }
 .cars-mini-diff { margin-top: 2px; font-size: 14px; }
-.cars-setup:focus { outline: none; }
 .cars-how ul { margin: 0; padding-left: 18px; }
 .cars-how li + li { margin-top: 6px; }
 .cars-how a { overflow-wrap: anywhere; }

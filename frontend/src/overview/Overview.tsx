@@ -205,24 +205,25 @@ export function Overview({ user, theme, onAuthLost }: { user: User; theme: strin
                   {b.cars.day ? (
                     <>
                       {([
-                        { title: 'Primær bil', km: b.cars.km, ev: b.cars.ev, fuel: b.cars.fuel,
-                          evName: b.cars.names?.ev ?? 'Elbil', fuelName: b.cars.names?.fuel ?? 'Brændstofbil' },
-                        ...(b.cars.secondOn ? [{ title: 'Sekundær bil', km: b.cars.km2, ev: b.cars.ev2, fuel: b.cars.fuel2,
-                          evName: b.cars.names?.ev2 ?? 'Elbil', fuelName: b.cars.names?.fuel2 ?? 'Brændstofbil' }] : []),
-                      ]).map((g) => (
+                        { title: 'Primær bil', km: b.cars.km, ev: b.cars.ev, fuel: b.cars.fuel, evOn: b.cars.on?.ev ?? true,
+                          fuelOn: b.cars.on?.fuel ?? true, evName: b.cars.names?.ev ?? 'Elbil', fuelName: b.cars.names?.fuel ?? 'Brændstofbil' },
+                        { title: 'Sekundær bil', km: b.cars.km2, ev: b.cars.ev2, fuel: b.cars.fuel2, evOn: b.cars.on?.ev2 ?? true,
+                          fuelOn: b.cars.on?.fuel2 ?? true, evName: b.cars.names?.ev2 ?? 'Elbil', fuelName: b.cars.names?.fuel2 ?? 'Brændstofbil' },
+                      ]).filter((g) => g.evOn || g.fuelOn).map((g) => (
                         <div key={g.title} className="cars-mini">
                           <p className="cars-mini-head">{g.title}{g.km ? `, ${whole(g.km)} km om året` : ''}</p>
                           <dl className="mix cars-mix">
-                            <dt><LineKey colour="ev" />{g.evName}</dt><dd>{carKr(g.ev)}</dd>
-                            <dt><LineKey colour="fuel" />{g.fuelName}</dt><dd>{carKr(g.fuel)}</dd>
+                            {g.evOn && <><dt><LineKey colour="ev" />{g.evName}</dt><dd>{carKr(g.ev)}</dd></>}
+                            {g.fuelOn && <><dt><LineKey colour="fuel" />{g.fuelName}</dt><dd>{carKr(g.fuel)}</dd></>}
                           </dl>
-                          <p className="cars-mini-diff">{savingWords(saving(g.fuel, g.ev))}</p>
+                          {g.evOn && g.fuelOn && <p className="cars-mini-diff">{savingWords(saving(g.fuel, g.ev))}</p>}
                         </div>
                       ))}
                       <p className="note">
                         Pr. 100 km {Object.values(b.cars.fixedPer100 ?? {}).some((v) => v > 0) && 'med faste udgifter '}
                         {dayName(b.cars.day, now).toLowerCase()}
-                        {b.cars.temp != null && `, ${one(b.cars.temp)} °C`}, {b.cars.secondOn ? 'elbilerne' : 'elbilen'} ladet i de billigste timer.
+                        {b.cars.temp != null && `, ${one(b.cars.temp)} °C`}
+                        {(b.cars.on?.ev ?? true) || (b.cars.on?.ev2 ?? true) ? ', elbilerne ladet i de billigste timer.' : '.'}
                       </p>
                     </>
                   ) : <p className="empty">Loggen starter, når priserne er hentet.</p>}

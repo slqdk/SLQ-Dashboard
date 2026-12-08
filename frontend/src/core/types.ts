@@ -341,30 +341,33 @@ export interface MusicTubeJobs {
 
 /** Bilregnskab: one person's cars, in two groups. The primary and the secondary group each
  *  have an electric car and a fuel car, driven the same km a year, on which their fixed costs
- *  (kr a year) are spread. The electric cars' kWh are per 100 km, the fuel cars' km per litre,
+ *  (kr a year) are spread. Each car is on the page or not. The electric cars' kWh are per 100 km, the fuel cars' km per litre,
  *  all in mild weather. A model id is Open EV Data's, when the car was chosen from its list. */
 export type FuelType = 'petrol' | 'diesel'
 
 export interface CarProfile {
   km: number
+  evOn: boolean
   evName: string
   evModel: string
   evKwh: number
   evBattery: number
   evHeatPump: boolean
   evFixed: number
+  fuelOn: boolean
   fuelName: string
   fuelType: FuelType
   fuelKmL: number
   fuelFixed: number
-  secondOn: boolean
   km2: number
+  ev2On: boolean
   ev2Name: string
   ev2Model: string
   ev2Kwh: number
   ev2Battery: number
   ev2HeatPump: boolean
   ev2Fixed: number
+  fuel2On: boolean
   fuel2Name: string
   fuel2Type: FuelType
   fuel2KmL: number
@@ -393,9 +396,9 @@ export interface CarDay extends Record<Car, number | null> {
   elArrival: number | null
   el2Smart: number | null
   el2Arrival: number | null
-  evKwh: number
-  evCold: number
-  rangeKm: number
+  evKwh: number | null
+  evCold: number | null
+  rangeKm: number | null
   ev2Kwh: number | null
   ev2Cold: number | null
   range2Km: number | null
@@ -443,7 +446,7 @@ export interface CarOverview {
   temp?: number | null
   names?: { ev: string; fuel: string; ev2: string; fuel2: string }
   fixedPer100?: { ev: number; fuel: number; ev2: number; fuel2: number }
-  secondOn?: boolean
+  on?: { ev: boolean; fuel: boolean; ev2: boolean; fuel2: boolean }
   km?: number
   km2?: number
   rangeKm?: number

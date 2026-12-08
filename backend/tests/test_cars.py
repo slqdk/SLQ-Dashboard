@@ -116,9 +116,19 @@ def test_a_second_electric_car_is_counted_with_its_own_figures_or_not_at_all():
     assert got["ev2"] == pytest.approx(per_100 * (0.9 * smart + 0.1 * 3.5))
     assert got["range2Km"] == pytest.approx(80 / (20 * 1.25) * 100)
     assert got["ev"] < got["ev2"]                                                # the first has a heat pump and uses less
-    alone = model.day_costs(_day(), dict(cars, secondOn=False), 0.0)
+    alone = model.day_costs(_day(), dict(cars, ev2On=False, fuel2On=False), 0.0)
     assert alone["ev2"] is None and alone["ev2Arrival"] is None and alone["fuel2"] is None and alone["range2Km"] is None
     assert alone["ev"] == pytest.approx(got["ev"])
+
+
+def test_each_car_is_on_the_page_or_not():
+    from app.sections.cars import model
+    both = model.day_costs(_day(), dict(model.DEFAULT_PROFILE), 0.0)
+    no_ev = model.day_costs(_day(), dict(model.DEFAULT_PROFILE, evOn=False), 0.0)
+    assert no_ev["ev"] is None and no_ev["evArrival"] is None and no_ev["elSmart"] is None and no_ev["rangeKm"] is None
+    assert no_ev["fuel"] == pytest.approx(both["fuel"]) and no_ev["ev2"] == pytest.approx(both["ev2"])
+    no_fuel = model.day_costs(_day(), dict(model.DEFAULT_PROFILE, fuelOn=False), 0.0)
+    assert no_fuel["fuel"] is None and no_fuel["ev"] == pytest.approx(both["ev"])
 
 
 def test_months_and_totals_count_each_group_at_its_km():
@@ -182,7 +192,7 @@ def test_each_electric_car_charges_for_its_own_km():
     ({"evName": ""}, "Den primære elbils navn skal være 1 til 40 tegn, uden < og >."),
     ({"fuel2Name": "<b>Golf</b>"}, "Den sekundære brændstofbils navn skal være 1 til 40 tegn, uden < og >."),
     ({"evModel": "../../etc/passwd"}, "Den primære elbils model findes ikke på listen."),
-    ({"secondOn": 1}, "Den sekundære bil skal være ja eller nej."),
+    ({"fuel2On": 1}, "Den sekundære brændstofbil skal være ja eller nej."),
     ({"fuelType": "gas"}, "Den primære brændstofbils brændstof skal være benzin eller diesel."),
     ({"evHeatPump": "ja"}, "Den primære elbils varmepumpe skal være ja eller nej."),
     ({"km": True}, "Den primære bils km om året skal være et tal."),
@@ -454,9 +464,21 @@ def test_cars_saved_before_the_two_groups_keep_the_electric_cars(client):
                     (me, _json.dumps(old), db.utcnow()))
     cars = store.profile(me)
     assert (cars["evName"], cars["evKwh"], cars["ev2Name"]) == ("Volkswagen ID.4 1st", 18.8, "CUPRA Born")
-    assert (cars["fuelName"], cars["km"], cars["secondOn"]) == ("Benzinbil", 15000, True)     # written in again
-    assert not set(old) - {"evName", "evKwh", "ev2Name"} & set(cars)
+    assert (cars["fuelName"], cars["km"], cars["ev2On"], cars["fuel2On"]) == ("Benzinbil", 15000, False, True)
+    assert not set(old) - {"evName", "evKwh", "ev2Name", "ev2On"} & set(cars)       # the rest: written in again
     assert client.get("/api/s/cars/log").status_code == 200
+
+
+def test_a_secondary_group_left_out_in_0_14_has_both_its_cars_off(client):
+    import json as _json
+    from app.core import db
+    from app.sections.cars import store
+    me = client.get("/api/auth/status").json()["user"]["id"]
+    with db.connect() as con:
+        con.execute("INSERT INTO car_profiles (user_id, profile, updated_at) VALUES (?,?,?)",
+                    (me, _json.dumps({"secondOn": False, "km2": 8000}), db.utcnow()))
+    cars = store.profile(me)
+    assert (cars["ev2On"], cars["fuel2On"], cars["km2"]) == (False, False, 8000) and "secondOn" not in cars
 
 
 def test_the_overview_shows_the_newest_day_and_asks_no_one(client, monkeypatch):
@@ -472,7 +494,7 @@ def test_the_overview_shows_the_newest_day_and_asks_no_one(client, monkeypatch):
     assert block["rangeKm"] < block["mildRangeKm"] and block["range2Km"] < block["mildRange2Km"]
     assert {"ev", "evArrival", "fuel", "ev2", "fuel2"} <= set(block)
     assert block["names"] == {"ev": "Elbil", "fuel": "Benzinbil", "ev2": "Elbil", "fuel2": "Dieselbil"}
-    assert (block["secondOn"], block["km"], block["km2"]) == (True, 15000, 10000)
+    assert (block["on"], block["km"], block["km2"]) == ({"ev": True, "fuel": True, "ev2": True, "fuel2": True}, 15000, 10000)
     assert block["fixedPer100"] == {"ev": 0.0, "fuel": 0.0, "ev2": 0.0, "fuel2": 0.0}
 
 

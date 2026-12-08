@@ -141,7 +141,11 @@ def profile(user_id: int) -> dict:
         r = con.execute("SELECT profile FROM car_profiles WHERE user_id=?", (user_id,)).fetchone()
     held = json.loads(r["profile"]) if r else {}
     # Cars saved before the two groups (0.14.0) keep what still has a place, the electric
-    # cars; the rest starts as the typical cars, and is written in again.
+    # cars; the rest starts as the typical cars, and is written in again. In 0.14 the
+    # secondary group was on or off as one.
+    if held.get("secondOn") is False:
+        held.setdefault("ev2On", False)
+        held.setdefault("fuel2On", False)
     return {**model.DEFAULT_PROFILE, **{k: v for k, v in held.items() if k in model.DEFAULT_PROFILE}}
 
 
@@ -196,7 +200,7 @@ def overview(me: dict) -> dict:
     shown = ("day", "temp", "rangeKm", "range2Km", "ev", "evArrival", "fuel", "ev2", "ev2Arrival", "fuel2", "evCold")
     return {**{k: newest[k] for k in shown},
             "names": {car: cars[f"{car}Name"] for car in ("ev", "fuel", "ev2", "fuel2")},
-            "secondOn": cars["secondOn"], "km": cars["km"], "km2": cars["km2"],
+            "on": {car: cars[f"{car}On"] for car in ("ev", "fuel", "ev2", "fuel2")}, "km": cars["km"], "km2": cars["km2"],
             "fixedPer100": {car: model.fixed_per_100(cars, car) for car in ("ev", "fuel", "ev2", "fuel2")},
             "mildRangeKm": model.range_km(cars, None), "mildRange2Km": model.range_km(cars, None, 2)}
 

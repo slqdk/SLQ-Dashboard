@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { CarDay, CarProfile } from '../core/types'
-import { groupsOf, linesFor, runs, savedInMonth, savedSoFar, saving, savingWords } from './Cars'
+import { compared, groupsOf, linesFor, runs, savedInMonth, savedSoFar, saving, savingWords } from './Cars'
 
 const day = (date: string, ev: number | null, fuel: number | null = 80): CarDay => ({
   day: date, temp: 0, rain: 0, snow: 0, petrolPrice: 13.5, dieselPrice: 12.3, spot: 0.5, elSmart: 1, elArrival: 3,
@@ -9,10 +9,10 @@ const day = (date: string, ev: number | null, fuel: number | null = 80): CarDay 
 })
 
 const profile: CarProfile = {
-  km: 36500, evName: 'Volkswagen ID.4 1st', evModel: '', evKwh: 18.8, evBattery: 77, evHeatPump: true, evFixed: 0,
-  fuelName: 'Volvo CX60 2.0', fuelType: 'diesel', fuelKmL: 18, fuelFixed: 5600,
-  secondOn: true, km2: 7300, ev2Name: 'CUPRA Born 170 kW - 77 kWh', ev2Model: '', ev2Kwh: 16.7, ev2Battery: 77,
-  ev2HeatPump: false, ev2Fixed: 0, fuel2Name: 'Toyota Yaris 1.3', fuel2Type: 'petrol', fuel2KmL: 18, fuel2Fixed: 2000,
+  km: 36500, evOn: true, evName: 'Volkswagen ID.4 1st', evModel: '', evKwh: 18.8, evBattery: 77, evHeatPump: true, evFixed: 0,
+  fuelOn: true, fuelName: 'Volvo CX60 2.0', fuelType: 'diesel', fuelKmL: 18, fuelFixed: 5600,
+  km2: 7300, ev2On: true, ev2Name: 'CUPRA Born 170 kW - 77 kWh', ev2Model: '', ev2Kwh: 16.7, ev2Battery: 77,
+  ev2HeatPump: false, ev2Fixed: 0, fuel2On: true, fuel2Name: 'Toyota Yaris 1.3', fuel2Type: 'petrol', fuel2KmL: 18, fuel2Fixed: 2000,
   chargerKw: 11, chargeLoss: 10, homeShare: 90, publicPrice: 3.5,
 }
 
@@ -30,7 +30,16 @@ describe('the two groups', () => {
     const [primary, secondary] = groupsOf(profile)
     expect(primary).toMatchObject({ n: 1, title: 'Primær bil', km: 36500, ev: 'ev', fuel: 'fuel', fuelType: 'diesel' })
     expect(secondary).toMatchObject({ n: 2, title: 'Sekundær bil', km: 7300, ev: 'ev2', fuel: 'fuel2', fuelType: 'petrol' })
-    expect(groupsOf({ ...profile, secondOn: false })).toHaveLength(1)
+    expect(groupsOf({ ...profile, ev2On: false, fuel2On: false })).toHaveLength(1)
+  })
+
+  it('leaves out a car that is not on the page, and the difference with it', () => {
+    const [primary] = groupsOf({ ...profile, fuelOn: false })
+    expect(linesFor(primary, true).map((l) => l.car)).toEqual(['ev', 'evArrival'])
+    expect(compared(primary)).toBe(false)
+    const [, secondary] = groupsOf({ ...profile, ev2On: false })
+    expect(linesFor(secondary, true).map((l) => l.car)).toEqual(['fuel2'])
+    expect(compared(groupsOf(profile)[0])).toBe(true)
   })
 
   it('draws a group as its electric car and its fuel car, the electric car on coming home dashed when asked', () => {

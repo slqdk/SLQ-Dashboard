@@ -20,6 +20,7 @@ Last updated 2026-12-08. Read this before changing anything.
 | Bilregnskab, 2026-12-08 | "2 el forskellige biler på grafen", chosen from a database as a drop-down, "så man har et valg imellem selv og indtaste data, og vælge dem fra dropdown". He pointed to EV Database's consumption cheatsheet; its terms forbid automated collection and private applications, so the list is Open EV Data's (MIT with attribution) |
 | Bilregnskab, 2026-12-08 evening | "Kørsel (km) pr bil er individuel", and "hvis jeg ændre bilernes data eller km pr år så skal beregningerne følge med". Asked whether the fixed costs count in the consumption, "pr dag": they do from 0.13.0, spread on each car's own km |
 | Bilregnskab, 2026-12-08 late | Two groups replace the four cars: "En Primær bil, og en sekundær bil. begge kategorier har EN elbil, og EN brændstof bil", the fuel chosen in each, primary on the left and secondary on the right. "Primær el og brændstoff bil har samme km om året... samme med sekundær": "Pointen er at sammenligne hvad forskellen er". He writes the cars in again himself |
+| Bilregnskab, 2026-12-08, 22:24 | A "Med på siden" switch "ved hver bil", and the cars in a popup, "så den ikke kommer til at ligge langt nede når der kommer mere data" |
 | Target | Desktop PCs. Phones only have to work |
 | Platform | A new system of its own, in its own Proxmox container |
 | FamilyLog | The new system reads FamilyLog through an API. It can search, never post |
@@ -233,7 +234,10 @@ corrected car corrects the whole log. Each person has their own cars.
   (`fuelType`), driven the same km a year: so the difference is the cars' own, and the page shows
   it as what the electric car saves (the fuel car's price less the electric car's; less than
   nothing when the electric car costs more), today, on average since the log began and as kr a
-  year, so far, and per month. The secondary group can be left out (`secondOn`). On the page the
+  year, so far, and per month. Each car is on the page or not (`evOn`, `fuelOn`, `ev2On`,
+  `fuel2On`, since 0.15.0; in 0.14 the secondary group as one, `secondOn`, which a saved profile
+  still gives to both its cars): a group with neither car on leaves the page, one with a single car
+  shows it alone, and the difference is there when both are. On the page the
   primary is on the left and the secondary on the right all the way down, one under the other on a
   phone ("så det passer med venstre / højre"): each has its tiles, its chart on an axis both
   share, and its own table of what the driving cost and of the days, with a line between the
@@ -262,9 +266,11 @@ corrected car corrects the whole log. Each person has their own cars.
   under Dine biler. Two things stood in the way: the page asks for the log every five minutes and
   whenever the tab comes back, and every answer reset the form, so a name typed and not yet saved
   was lost on looking something up in another tab; and the form sits under the log, which grows a
-  row a day. Now the form takes the saved cars only when they changed, "Ret navne og tal" at the
-  top scrolls down to it (an address after # would be taken for a page), and the name fields say
-  "fx mærke og model".
+  row a day. Now the form takes the saved cars only when they changed, and the name fields say
+  "fx mærke og model". Since 0.15.0 the cars are in a popup, "Ret bilerne" at the top of the page,
+  so they are one click away however long the log grows: saving closes it and the page says it
+  saved, a refusal keeps it open with the reason, a car switched off folds its figures away (they
+  are kept), and its buttons stay in view while it scrolls.
 - **Km and fixed costs (0.13.0).** A car's fixed costs, kr a year, are spread on its group's km
   and are in its price per 100 km every day: 10,000 kr over 15,000 km is 67 kr per 100 km, so
   more km make each one cheaper, and a change of km or fixed costs moves the whole log. Until 0.12

@@ -4,12 +4,11 @@ import { cap, fullDate, kr, localDate, monthName, one, shortDay, whole } from '.
 import { usePoll } from '../core/usePoll'
 import type { Car, CarDay, CarLog, CarProfile, EvCatalogue, FuelType } from '../core/types'
 import { useWidth } from '../core/useWidth'
-import { SectionHead } from './common'
+import { Dialog, SectionHead } from './common'
 
 const API = '/api/s/cars'
 const REFRESH_SECONDS = 300
 const ARRIVAL_KEY = 'slq-cars-arrival'
-const CARS_FORM = 'dine-biler'
 const OPEN_EV_DATA = 'https://github.com/KilowattApp/open-ev-data'
 const FUEL_WORD: Record<FuelType, string> = { petrol: 'Benzin', diesel: 'Diesel' }
 const FUEL_CAR: Record<FuelType, string> = { petrol: 'Benzinbil', diesel: 'Dieselbil' }
@@ -18,7 +17,7 @@ const FUEL_CAR: Record<FuelType, string> = { petrol: 'Benzinbil', diesel: 'Diese
 export type Colour = 'ev' | 'fuel'
 
 /** A group: an electric car and a fuel car driven the same km a year, so the difference
- *  between the two is what the group shows. */
+ *  between the two is what the group shows. Each car is on the page or not. */
 export interface Group {
   n: 1 | 2
   title: string
@@ -29,18 +28,23 @@ export interface Group {
   evName: string
   fuelName: string
   fuelType: FuelType
+  evOn: boolean
+  fuelOn: boolean
 }
 
-/** The primary group, and the secondary when it is switched on. */
+/** The groups with a car on the page: the primary, then the secondary. */
 export function groupsOf(p: CarProfile): Group[] {
-  const out: Group[] = [{ n: 1, title: 'Primær bil', km: p.km, ev: 'ev', evArrival: 'evArrival', fuel: 'fuel',
-    evName: p.evName, fuelName: p.fuelName, fuelType: p.fuelType }]
-  if (p.secondOn) {
-    out.push({ n: 2, title: 'Sekundær bil', km: p.km2, ev: 'ev2', evArrival: 'ev2Arrival', fuel: 'fuel2',
-      evName: p.ev2Name, fuelName: p.fuel2Name, fuelType: p.fuel2Type })
-  }
-  return out
+  const all: Group[] = [
+    { n: 1, title: 'Primær bil', km: p.km, ev: 'ev', evArrival: 'evArrival', fuel: 'fuel',
+      evName: p.evName, fuelName: p.fuelName, fuelType: p.fuelType, evOn: p.evOn, fuelOn: p.fuelOn },
+    { n: 2, title: 'Sekundær bil', km: p.km2, ev: 'ev2', evArrival: 'ev2Arrival', fuel: 'fuel2',
+      evName: p.ev2Name, fuelName: p.fuel2Name, fuelType: p.fuel2Type, evOn: p.ev2On, fuelOn: p.fuel2On },
+  ]
+  return all.filter((g) => g.evOn || g.fuelOn)
 }
+
+/** Both of the group's cars are on the page, so there is a difference to show. */
+export const compared = (g: Group) => g.evOn && g.fuelOn
 
 export interface Line { car: Car; colour: Colour; arrival: boolean; name: string; short: string }
 
@@ -54,7 +58,10 @@ export function linesFor(g: Group, arrival: boolean): Line[] {
     car, colour, arrival: late, name: late ? `${name}, lader kl. 17` : name,
     short: late ? `${shorten(name, 10)} kl. 17` : shorten(name, 16),
   })
-  return [line(g.ev, 'ev', g.evName), ...(arrival ? [line(g.evArrival, 'ev', g.evName, true)] : []), line(g.fuel, 'fuel', g.fuelName)]
+  return [
+    ...(g.evOn ? [line(g.ev, 'ev', g.evName), ...(arrival ? [line(g.evArrival, 'ev', g.evName, true)] : [])] : []),
+    ...(g.fuelOn ? [line(g.fuel, 'fuel', g.fuelName)] : []),
+  ]
 }
 
 /** What the electric car saves on the fuel car: less than nothing when it costs more. */
@@ -269,37 +276,25 @@ function Difference({ g, day, days, since }: { g: Group; day: CarDay; days: CarD
   )
 }
 
-/** To the cars' names and figures, which sit under the log and move down a row a day.
- *  An address after # would be taken for a page, so it scrolls instead. */
-function toCars() {
-  const form = document.getElementById(CARS_FORM)
-  if (!form) return
-  const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  form.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'start' })
-  form.focus({ preventScroll: true })
-}
-
 function Today({ log, day, groups }: { log: CarLog; day: CarDay; groups: Group[] }) {
+  const fuels = groups.filter((g) => g.fuelOn).length
   const cold = day.temp == null
     ? 'Temperaturen er ikke hentet endnu.'
     : day.fuelCold > 0.005
-      ? `${degrees(day.temp)}. Brændstofbilerne bruger ${percent(day.fuelCold)} mere i kulden.`
+      ? `${degrees(day.temp)}.${fuels ? ` ${fuels > 1 ? 'Brændstofbilerne' : 'Brændstofbilen'} bruger ${percent(day.fuelCold)} mere i kulden.` : ''}`
       : `${degrees(day.temp)}. Ingen kulde, der koster ekstra i dag.`
   return (
     <section className="cars-panel cars-today">
-      <div className="cars-head">
-        <h2>{cap(shortDay(localDate(day.day)))}: pr. 100 km</h2>
-        <button type="button" className="link" onClick={toCars}>Ret navne og tal</button>
-      </div>
+      <h2>{cap(shortDay(localDate(day.day)))}: pr. 100 km</h2>
       <div className="cars-groups">
         {groups.map((g) => (
           <section key={g.n} className="cars-group" aria-label={g.title}>
             <h3>{g.title}, {whole(g.km)} km om året</h3>
             <div className="cars-tiles">
-              <ElectricTile g={g} day={day} profile={log.profile} fixed={log.fixedPer100} />
-              <FuelTile g={g} day={day} profile={log.profile} fixed={log.fixedPer100} />
+              {g.evOn && <ElectricTile g={g} day={day} profile={log.profile} fixed={log.fixedPer100} />}
+              {g.fuelOn && <FuelTile g={g} day={day} profile={log.profile} fixed={log.fixedPer100} />}
             </div>
-            <Difference g={g} day={day} days={log.days} since={log.since} />
+            {compared(g) && <Difference g={g} day={day} days={log.days} since={log.since} />}
           </section>
         ))}
       </div>
@@ -313,7 +308,7 @@ function CarHeads({ g, arrival }: { g: Group; arrival: boolean }) {
   return (
     <>
       {linesFor(g, arrival).map((l) => <th key={l.car} scope="col"><LineKey colour={l.colour} arrival={l.arrival} />{l.short}</th>)}
-      <th scope="col" className="cars-saved">Elbilen sparer</th>
+      {compared(g) && <th scope="col" className="cars-saved">Elbilen sparer</th>}
     </>
   )
 }
@@ -348,13 +343,13 @@ function Totals({ log, groups, arrival }: { log: CarLog; groups: Group[]; arriva
             <tr>
               <th scope="row">Indtil nu</th>
               {linesFor(g, arrival).map((l) => <td key={l.car}>{money(log.totals[l.car])}</td>)}
-              <td className="cars-saved">{money(savedSoFar(log.days, g))}</td>
+              {compared(g) && <td className="cars-saved">{money(savedSoFar(log.days, g))}</td>}
             </tr>
             {log.months.map((m) => (
               <tr key={m.month}>
                 <th scope="row">{cap(monthName(localDate(`${m.month}-01`)))}, en hel måned ({m.days} {m.days === 1 ? 'dag' : 'dage'} logget)</th>
                 {linesFor(g, arrival).map((l) => <td key={l.car}>{money(m[`${l.car}Month` as keyof typeof m] as number | null)}</td>)}
-                <td className="cars-saved">{money(savedInMonth(log.days, m.month, g))}</td>
+                {compared(g) && <td className="cars-saved">{money(savedInMonth(log.days, m.month, g))}</td>}
               </tr>
             ))}
           </tbody>
@@ -380,9 +375,9 @@ function DayTable({ days, groups, arrival }: { days: CarDay[]; groups: Group[]; 
               <tr>
                 <th scope="col">Dag</th>
                 <th scope="col">Temp.</th>
-                <th scope="col">{FUEL_WORD[g.fuelType]} kr/l</th>
-                <th scope="col">Strøm kr/kWh</th>
-                {arrival && <th scope="col">Kl. 17 kr/kWh</th>}
+                {g.fuelOn && <th scope="col">{FUEL_WORD[g.fuelType]} kr/l</th>}
+                {g.evOn && <th scope="col">Strøm kr/kWh</th>}
+                {g.evOn && arrival && <th scope="col">Kl. 17 kr/kWh</th>}
                 <CarHeads g={g} arrival={arrival} />
               </tr>
             </thead>
@@ -391,11 +386,11 @@ function DayTable({ days, groups, arrival }: { days: CarDay[]; groups: Group[]; 
                 <tr key={d.day}>
                   <th scope="row">{cap(shortDay(localDate(d.day)))}</th>
                   <td>{degrees(d.temp)}</td>
-                  <td>{unit(g.fuelType === 'petrol' ? d.petrolPrice : d.dieselPrice)}</td>
-                  <td>{unit(second ? d.el2Smart : d.elSmart)}</td>
-                  {arrival && <td>{unit(second ? d.el2Arrival : d.elArrival)}</td>}
+                  {g.fuelOn && <td>{unit(g.fuelType === 'petrol' ? d.petrolPrice : d.dieselPrice)}</td>}
+                  {g.evOn && <td>{unit(second ? d.el2Smart : d.elSmart)}</td>}
+                  {g.evOn && arrival && <td>{unit(second ? d.el2Arrival : d.elArrival)}</td>}
                   {linesFor(g, arrival).map((l) => <td key={l.car}>{money(d[l.car])}</td>)}
-                  <td className="cars-saved">{money(saving(d[g.fuel], d[g.ev]))}</td>
+                  {compared(g) && <td className="cars-saved">{money(saving(d[g.fuel], d[g.ev]))}</td>}
                 </tr>
               ))}
             </tbody>
@@ -491,6 +486,16 @@ function Fields({ fields, form, set }: { fields: Field[]; form: Form; set: (key:
   )
 }
 
+/** A car on the page or not. Off, its figures are kept, and only left out. */
+function OnPage({ name, form, set }: { name: keyof CarProfile; form: Form; set: (key: keyof CarProfile, value: boolean) => void }) {
+  return (
+    <label className="check">
+      <input type="checkbox" checked={Boolean(form[name])} onChange={(e) => set(name, e.target.checked)} />
+      Med på siden
+    </label>
+  )
+}
+
 /** One group in the form: its km, its electric car and its fuel car. */
 function GroupFields({ n, form, set, catalogue, onPick }: {
   n: 1 | 2; form: Form; catalogue: EvCatalogue | null
@@ -500,34 +505,35 @@ function GroupFields({ n, form, set, catalogue, onPick }: {
   const ev = n === 1 ? 'ev' : 'ev2'
   const fuel = n === 1 ? 'fuel' : 'fuel2'
   const km = n === 1 ? 'km' : 'km2'
-  const on = n === 1 || Boolean(form.secondOn)
+  const evOn = Boolean(form[`${ev}On`])
+  const fuelOn = Boolean(form[`${fuel}On`])
   return (
     <section className="cars-group">
       <h3>{n === 1 ? 'Primær bil' : 'Sekundær bil'}</h3>
       <div className="cars-pair">
         <fieldset className="cars-km">
           <legend>Kørsel</legend>
-          {n === 2 && (
-            <label className="check">
-              <input type="checkbox" checked={Boolean(form.secondOn)} onChange={(e) => set('secondOn', e.target.checked)} />
-              Med på siden
-            </label>
-          )}
-          {on && <Fields fields={[{ key: km, label: 'Km om året, for begge biler', step: '500' }]} form={form} set={set} />}
+          <Fields fields={[{ key: km, label: evOn && fuelOn ? 'Km om året, for begge biler' : 'Km om året', step: '500' }]} form={form} set={set} />
         </fieldset>
-        {on && (
-          <>
-            <fieldset>
-              <legend>Elbil</legend>
+        <fieldset>
+          <legend>Elbil</legend>
+          <OnPage name={`${ev}On`} form={form} set={set} />
+          {evOn && (
+            <>
               <EvPicker prefix={ev} form={form} catalogue={catalogue} onPick={onPick(ev)} />
               <Fields fields={electric(ev)} form={form} set={set} />
               <label className="check">
                 <input type="checkbox" checked={Boolean(form[`${ev}HeatPump`])} onChange={(e) => set(`${ev}HeatPump`, e.target.checked)} />
                 Varmepumpe
               </label>
-            </fieldset>
-            <fieldset>
-              <legend>Brændstofbil</legend>
+            </>
+          )}
+        </fieldset>
+        <fieldset>
+          <legend>Brændstofbil</legend>
+          <OnPage name={`${fuel}On`} form={form} set={set} />
+          {fuelOn && (
+            <>
               <Fields fields={[{ key: `${fuel}Name`, label: NAME, text: true }]} form={form} set={set} />
               <label>Brændstof
                 <select value={String(form[`${fuel}Type`])} onChange={(e) => set(`${fuel}Type`, e.target.value)}>
@@ -536,18 +542,20 @@ function GroupFields({ n, form, set, catalogue, onPick }: {
                 </select>
               </label>
               <Fields fields={fuelFigures(fuel)} form={form} set={set} />
-            </fieldset>
-          </>
-        )}
+            </>
+          )}
+        </fieldset>
       </div>
     </section>
   )
 }
 
-function CarForm({ log, catalogue, onSaved }: { log: CarLog; catalogue: EvCatalogue | null; onSaved: (next: CarLog) => void }) {
+/** The cars in a popup, so they are one click away however long the log grows. */
+function CarDialog({ log, catalogue, onSaved, onClose }: {
+  log: CarLog; catalogue: EvCatalogue | null; onSaved: (next: CarLog, said: string) => void; onClose: () => void
+}) {
   const [form, setForm] = useState<Form>(() => asForm(log.profile))
   const [problem, setProblem] = useState('')
-  const [saved, setSaved] = useState('')
   // The page asks again every five minutes and when the tab comes back. The form takes the
   // saved cars only when they changed, so a name or a figure being typed is not lost.
   const shown = useRef(JSON.stringify(log.profile))
@@ -584,23 +592,19 @@ function CarForm({ log, catalogue, onSaved }: { log: CarLog; catalogue: EvCatalo
       body[key] = typeof value === 'boolean' || TEXT.includes(key as keyof CarProfile) || text === '' ? value : Number(text)
     }
     try {
-      onSaved(await api<CarLog>(`${API}/profile`, { method: 'PUT', body }))
-      setProblem('')
-      setSaved('Gemt. Hele loggen er regnet om.')
+      onSaved(await api<CarLog>(`${API}/profile`, { method: 'PUT', body }), 'Gemt. Hele loggen er regnet om.')
+      onClose()
     } catch (exc) {
-      setSaved('')
       setProblem(exc instanceof Error ? exc.message : 'Kunne ikke gemme.')
     }
   }
   const typical = async () => {
-    onSaved(await api<CarLog>(`${API}/profile`, { method: 'DELETE' }))
-    setProblem('')
-    setSaved('Tilbage til typiske biler.')
+    onSaved(await api<CarLog>(`${API}/profile`, { method: 'DELETE' }), 'Tilbage til typiske biler.')
+    onClose()
   }
 
   return (
-    <section className="cars-setup" id={CARS_FORM} tabIndex={-1}>
-      <h2>Dine biler</h2>
+    <Dialog title="Dine biler" wide className="cars-dialog" onClose={onClose}>
       <p className="note">
         {log.customised ? 'Dine egne tal. ' : 'Typiske biler, til du retter dem til jeres egne. '}
         Hver person har sine egne. I hver gruppe kører elbilen og brændstofbilen de samme km om året, så forskellen er bilernes egen.
@@ -619,14 +623,14 @@ function CarForm({ log, catalogue, onSaved }: { log: CarLog; catalogue: EvCatalo
             <Fields fields={CHARGING} form={form} set={set} />
           </div>
         </fieldset>
-        <div className="setup-actions">
-          <button type="submit" className="primary">Gem bilerne</button>
-          {log.customised && <button type="button" onClick={() => void typical()}>Brug typiske biler</button>}
-          {saved && <span className="status ok">{saved}</span>}
+        <div className="dialog-actions">
+          {log.customised && <button type="button" className="danger" onClick={() => void typical()}>Brug typiske biler</button>}
           {problem && <span className="problem">{problem}</span>}
+          <button type="button" onClick={onClose}>Annullér</button>
+          <button type="submit" className="primary">Gem bilerne</button>
         </div>
       </form>
-    </section>
+    </Dialog>
   )
 }
 
@@ -687,7 +691,14 @@ export function Cars({ onAuthLost }: { onAuthLost: () => void }) {
   const [log, setLog] = useState<CarLog | null>(null)
   const [arrival, setArrival] = useState(remembered)
   const [catalogue, setCatalogue] = useState<EvCatalogue | null>(null)
+  const [editing, setEditing] = useState(false)
+  const [notice, setNotice] = useState('')
   useEffect(() => { if (data) setLog(data) }, [data])
+  useEffect(() => {
+    if (!notice) return undefined
+    const gone = setTimeout(() => setNotice(''), 6000)
+    return () => clearTimeout(gone)
+  }, [notice])
   useEffect(() => { api<EvCatalogue>(`${API}/evs`).then(setCatalogue).catch(() => setCatalogue(null)) }, [])
 
   if (!log) return <main className="page">{error && <p className="problem">{error}</p>}</main>
@@ -700,16 +711,20 @@ export function Cars({ onAuthLost }: { onAuthLost: () => void }) {
   // One axis for both groups, so the two charts can be read against each other.
   const values = log.days.flatMap((d) => groups.flatMap((g) => linesFor(g, arrival).map((l) => d[l.car])))
   const top = Math.max(10, ...values.filter((v): v is number => v != null)) * 1.1
-  const what = log.profile.secondOn ? 'den primære og den sekundære bil' : 'den primære bil'
+  const what = groups.length > 1 ? 'den primære og den sekundære bil' : groups[0]?.n === 2 ? 'den sekundære bil' : 'den primære bil'
   const text = `Hvad 100 km koster i en elbil og en brændstofbil, for ${what}, dag for dag`
     + (log.since ? ` siden ${fullDate(localDate(log.since))}.` : '.')
 
   return (
     <main className="page cars-page">
-      <SectionHead title="Bilregnskab" text={text} />
+      <SectionHead title="Bilregnskab" text={text}>
+        {notice && <span className="status ok">{notice}</span>}
+        <button type="button" onClick={() => setEditing(true)}>Ret bilerne</button>
+      </SectionHead>
       {error && <p className="problem">{error}</p>}
       {!log.tariff && <p className="note">Strømprisen mangler netselskabets tarif. Den vælges under Admin → Opsætning → Bilregnskab.</p>}
-      {newest ? (
+      {!groups.length && <p className="empty">Ingen biler er med på siden. Vælg dem under Ret bilerne.</p>}
+      {newest && groups.length ? (
         <>
           <Today log={log} day={newest} groups={groups} />
           <section className="cars-panel">
@@ -733,8 +748,11 @@ export function Cars({ onAuthLost }: { onAuthLost: () => void }) {
           <Totals log={log} groups={groups} arrival={arrival} />
           <DayTable days={log.days} groups={groups} arrival={arrival} />
         </>
-      ) : <p className="empty">Loggen starter i dag. Den første dag kommer, når priserne er hentet.</p>}
-      <CarForm log={log} catalogue={catalogue} onSaved={setLog} />
+      ) : !newest && <p className="empty">Loggen starter i dag. Den første dag kommer, når priserne er hentet.</p>}
+      {editing && (
+        <CarDialog log={log} catalogue={catalogue} onClose={() => setEditing(false)}
+          onSaved={(next, said) => { setLog(next); setNotice(said) }} />
+      )}
       <HowItIsCounted log={log} catalogue={catalogue} />
     </main>
   )

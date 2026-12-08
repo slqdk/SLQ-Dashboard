@@ -32,27 +32,31 @@ SMALLEST_CHARGE = 0.1                 # kWh: a price even on a day with no drivi
 FUELS = ("petrol", "diesel")
 
 DEFAULT_PROFILE: dict = {
-    # The primary car: an electric car and a fuel car, compared at the same km a year.
+    # The primary car: an electric car and a fuel car, compared at the same km a year. Each
+    # car is on the page or not: the difference is there when both are.
     "km": 15000,
+    "evOn": True,
     "evName": "Elbil",
     "evModel": "",          # Open EV Data's id when chosen from the list
     "evKwh": 17.0,          # kWh/100 km in mild weather, at the battery
     "evBattery": 60.0,      # usable kWh, for the range
     "evHeatPump": True,
     "evFixed": 0.0,         # kr a year: owner tax, insurance, service and tyres
+    "fuelOn": True,
     "fuelName": "Benzinbil",
     "fuelType": "petrol",   # or "diesel"
     "fuelKmL": 18.0,        # km/l in mild weather, as Danes give it
     "fuelFixed": 0.0,
-    # The secondary car, the same again, which can be left out.
-    "secondOn": True,
+    # The secondary car, the same again.
     "km2": 10000,
+    "ev2On": True,
     "ev2Name": "Elbil",
     "ev2Model": "",
     "ev2Kwh": 15.0,
     "ev2Battery": 50.0,
     "ev2HeatPump": False,
     "ev2Fixed": 0.0,
+    "fuel2On": True,
     "fuel2Name": "Dieselbil",
     "fuel2Type": "diesel",
     "fuel2KmL": 22.0,
@@ -71,14 +75,16 @@ LIMITS: dict[str, tuple[float, float, str]] = {
     "chargeLoss": (0, 30, "float"),
     "homeShare": (0, 100, "float"),
     "publicPrice": (0, 15, "float"),
-    "secondOn": (0, 1, "bool"),
 }
 # What the person calls each setting, for the messages: the keys are identifiers.
 NAMES = {"chargerKw": "Ladeboksen", "chargeLoss": "Ladetabet", "homeShare": "Andelen ladet hjemme",
-         "publicPrice": "Prisen ude", "secondOn": "Den sekundære bil"}
+         "publicPrice": "Prisen ude"}
 for _suffix, _group in (("", "primære"), ("2", "sekundære")):
     LIMITS[f"km{_suffix}"] = (100, 100_000, "int")          # the fixed costs are spread on it
     NAMES[f"km{_suffix}"] = f"Den {_group} bils km om året"
+    for _car, _what in (("ev", "elbil"), ("fuel", "brændstofbil")):
+        LIMITS[f"{_car}{_suffix}On"] = (0, 1, "bool")
+        NAMES[f"{_car}{_suffix}On"] = f"Den {_group} {_what}"
     for _part, _limit, _what in (("Name", (1, 40, "text"), "navn"), ("Model", (0, 36, "id"), "model"),
                                  ("Kwh", (8, 40, "float"), "forbrug"), ("Battery", (10, 200, "float"), "batteri"),
                                  ("HeatPump", (0, 1, "bool"), "varmepumpe"), ("Fixed", (0, 200_000, "float"), "faste udgifter")):
@@ -88,10 +94,10 @@ for _suffix, _group in (("", "primære"), ("2", "sekundære")):
                                  ("KmL", (4, 50, "float"), "km/l"), ("Fixed", (0, 200_000, "float"), "faste udgifter")):
         LIMITS[f"fuel{_suffix}{_part}"] = _limit
         NAMES[f"fuel{_suffix}{_part}"] = f"Den {_group} brændstofbils {_what}"
-del _suffix, _group, _part, _limit, _what
+del _suffix, _group, _part, _limit, _what, _car
 
 # Keys of the cars before the two groups (0.11 to 0.13): a page still open from then.
-GONE = {"kmPerYear", "evKm", "ev2Km", "ev2On", "petrolName", "petrolKm", "petrolKmL", "petrolFixed",
+GONE = {"kmPerYear", "evKm", "ev2Km", "petrolName", "petrolKm", "petrolKmL", "petrolFixed",
         "dieselName", "dieselKm", "dieselKmL", "dieselFixed"}
 EV_KEYS = {1: ("evKwh", "evBattery", "evHeatPump"), 2: ("ev2Kwh", "ev2Battery", "ev2HeatPump")}
 EV_KM = {1: "km", 2: "km2"}
@@ -232,13 +238,11 @@ def fixed_per_100(profile: dict, car: str) -> float:
 def day_costs(day: dict, profile: dict, markup_ore: float) -> dict:
     """One day of the log with what 100 km cost in each car, in kr: the day's power or fuel
     and the car's fixed costs per 100 km. None where a price is missing: the day was not
-    watched, or the source did not answer. The secondary group is None throughout when it
-    is left out."""
+    watched, or the source did not answer. A car that is not on the page is None throughout."""
     temp = day.get("temp")
     prices = hour_prices(day.get("spot"), day.get("tariff"), markup_ore)
-    second_on = profile["secondOn"]
-    first = _electric(prices, profile, temp, 1)
-    second = _electric(prices, profile, temp, 2) if second_on else None
+    first = _electric(prices, profile, temp, 1) if profile["evOn"] else None
+    second = _electric(prices, profile, temp, 2) if profile["ev2On"] else None
     pump = {"petrol": _mean(day.get("petrolSum") or 0.0, day.get("petrolN") or 0),
             "diesel": _mean(day.get("dieselSum") or 0.0, day.get("dieselN") or 0)}
     fuel_cold = cold(temp, FUEL_COLD)
@@ -257,15 +261,15 @@ def day_costs(day: dict, profile: dict, markup_ore: float) -> dict:
         "temp": temp, "rain": day.get("rain"), "snow": day.get("snow"),
         "petrolPrice": pump["petrol"], "dieselPrice": pump["diesel"],
         "spot": sum(spot_known) / len(spot_known) if spot_known else None,
-        "elSmart": first["smart"], "elArrival": first["arrival"],
-        "evKwh": first["kwh"], "evCold": first["cold"], "rangeKm": first["range"],
+        "elSmart": first and first["smart"], "elArrival": first and first["arrival"],
+        "evKwh": first and first["kwh"], "evCold": first and first["cold"], "rangeKm": first and first["range"],
         "ev2Kwh": second and second["kwh"], "ev2Cold": second and second["cold"], "range2Km": second and second["range"],
         "el2Smart": second and second["smart"], "el2Arrival": second and second["arrival"],
         "fuelCold": fuel_cold - 1,
-        "ev": per_100("ev", first["cost"]), "evArrival": per_100("evArrival", first["costArrival"]),
-        "fuel": per_100("fuel", fuel("fuel")),
+        "ev": first and per_100("ev", first["cost"]), "evArrival": first and per_100("evArrival", first["costArrival"]),
+        "fuel": per_100("fuel", fuel("fuel")) if profile["fuelOn"] else None,
         "ev2": second and per_100("ev2", second["cost"]), "ev2Arrival": second and per_100("ev2Arrival", second["costArrival"]),
-        "fuel2": per_100("fuel2", fuel("fuel2")) if second_on else None,
+        "fuel2": per_100("fuel2", fuel("fuel2")) if profile["fuel2On"] else None,
     }
 
 
