@@ -50,7 +50,6 @@ CREATE TABLE IF NOT EXISTS car_state (
 );
 """
 
-SHOWN_DAYS = 400
 CATALOGUE = Path(__file__).with_name("evs.json")
 
 
@@ -290,11 +289,22 @@ def fill_tariff(day: str, name: str, hours: list) -> None:
                     (name, json.dumps(hours), _noted(r["filled"], "tariff"), db.utcnow(), day))
 
 
-def days(limit: int = SHOWN_DAYS) -> list[dict]:
-    """The log, oldest first."""
+def days(limit: int | None = None) -> list[dict]:
+    """The log, oldest first: all of it, or the newest `limit` days."""
     with db.connect() as con:
-        rows = con.execute("SELECT * FROM car_days ORDER BY day DESC LIMIT ?", (limit,)).fetchall()
+        rows = con.execute("SELECT * FROM car_days ORDER BY day DESC LIMIT ?", (-1 if limit is None else limit,)).fetchall()
     return [_day(r) for r in reversed(rows)]
+
+
+HAVING = {"temp": "temp_hours IS NOT NULL", "spot": "spot IS NOT NULL", "tariff": "tariff IS NOT NULL",
+          "fuel": "(petrol_n > 0 OR diesel_n > 0)"}
+
+
+def count_days(start: str, end: str, figure: str) -> int:
+    """How many days from `start` to `end` have `figure` (a key of HAVING)."""
+    with db.connect() as con:
+        return con.execute(f"SELECT COUNT(*) AS n FROM car_days WHERE {HAVING[figure]} AND day BETWEEN ? AND ?",
+                           (start, end)).fetchone()["n"]
 
 
 # ---- the people's cars ----
@@ -338,6 +348,12 @@ def markup() -> float:
     return float(settings.load().get("carMarkup") or 0.0)
 
 
+def _compact(day: dict) -> dict:
+    """A worked-out day as the page gets it: figures to six decimals, which no one reads past,
+    so two years of days stay a few hundred kB. The months and totals are worked out first."""
+    return {k: round(v, 6) if isinstance(v, float) else v for k, v in day.items()}
+
+
 def log(user_id: int) -> dict:
     cars = profile(user_id)
     worked = [model.day_costs(d, cars, markup()) for d in days()]
@@ -345,7 +361,7 @@ def log(user_id: int) -> dict:
     logged = [d["day"] for d in worked if not d["backfilled"]]
     return {"profile": cars, "customised": customised(user_id), "defaults": model.DEFAULT_PROFILE,
             "markup": markup(), "tariff": sources.tariff_name(), "area": settings.load().get("priceArea") or "DK1",
-            "days": worked, "months": model.months(worked, cars), "totals": model.totals(worked, cars),
+            "days": [_compact(d) for d in worked], "months": model.months(worked, cars), "totals": model.totals(worked, cars),
             "fixedPer100": {car: model.fixed_per_100(cars, car) for car in model.CARS},
             "since": worked[0]["day"] if worked else None, "loggedSince": logged[0] if logged else None,
             "sources": sources.status() + backfill.status()}

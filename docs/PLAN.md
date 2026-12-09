@@ -24,6 +24,7 @@ Last updated 2026-12-09. Read this before changing anything.
 | Bilregnskab, 2026-12-09 | Søren sent iNPUT's article on Recurrent's winter study ("Så mange kilometer koster vinterkulden din elbil", 7 December 2026); the electric cars' cold follows it from 0.15.1 |
 | Bilregnskab, 2026-12-09, 15:00 | The temperature for the cold is the mean from 6 to 18, not over the whole day and night: "Er det et gennemsnit af temperatur imellem 6 og 18?" ... "Yes. Gør det". And "Kan vi på nogen måde skaffe de data fra tidligere måneder? Et halvt år tilbage", the temperature and the prices: fetched once from 0.16.0, the days marked, the fuel from the EU's Weekly Oil Bulletin as OK keeps no history |
 | Bilregnskab, 2026-12-09, 15:50 | On 0.16.0's first run the electric cars had no price for the half year ("Betyder det ikke at det ikke kunne hentes?"), and "så skal man kunne gå baglæns pr måned i grafen (perioden)": the chart a month at a time from 0.16.1 |
+| Bilregnskab, 2026-12-09, 16:18 | "Kan du udvide til at data hente længere tilbage?": how far is Admin's choice from 0.17.0, "Hent bagud" (half a year to five years), two years at first |
 | Target | Desktop PCs. Phones only have to work |
 | Platform | A new system of its own, in its own Proxmox container |
 | FamilyLog | The new system reads FamilyLog through an API. It can search, never post |
@@ -70,7 +71,7 @@ section registry, `update.sh`), same as SLQ Hub and FamilyLog.
 | Musik | Built (0.9.0) against Y2KMusicServer 1.2.1's own code, run against a stand-in: what plays, play, pause with a fade, next, volume, a playlist now, cast speakers, and the sound in the browser |
 | Printere | Built. One MQTT connection per printer, read only. Run against `tools/mock_printer.py`, never a real printer |
 | Kameraer | Built. Pictures every 5 seconds, live video in H.264 through the login, go2rtc behind it. Run in Chrome against real go2rtc and an RTSP test source, never a real C200 |
-| Bilregnskab | Built (0.11.0): a row a day from the first day, the costs worked out with each person's cars. Two electric cars since 0.12.0, picked from Open EV Data's list or typed in. Fixed costs in the price per 100 km since 0.13.0. Since 0.14.0 two groups, primary and secondary, each an electric car against a petrol or diesel car at one km a year, and what the electric car saves. Since 0.16.0 the half year before the log began is fetched once. Run against stand-ins; the sources' answers were read from the real services when it was built |
+| Bilregnskab | Built (0.11.0): a row a day from the first day, the costs worked out with each person's cars. Two electric cars since 0.12.0, picked from Open EV Data's list or typed in. Fixed costs in the price per 100 km since 0.13.0. Since 0.14.0 two groups, primary and secondary, each an electric car against a petrol or diesel car at one km a year, and what the electric car saves. Since 0.16.0 the months before the log began are fetched once, two years by default since 0.17.0 (Admin: half a year to five). Run against stand-ins; the sources' answers were read from the real services when it was built |
 | Aktier | Works from Nordnet's CSV export, run on a real one: holdings, average cost, dividends and results per year, and the week as one line for all holdings with a sparkline for each. Prices from Yahoo, run on the real holdings: 10 of 11 found |
 
 ### How Printere and Kameraer work
@@ -316,16 +317,26 @@ corrected car corrects the whole log. Each person has their own cars.
   0.15.2) with the day's mean, and the cold is worked out from the mean from 06:00 to 18:00, when
   the cars are driven (`model.driving_temp`). Today's later hours are a forecast until the next
   day. A day logged before 0.15.2 without its hours uses its mean over the whole day.
-- **Half a year back (0.16.0, `backfill.py`).** Søren: "Kan vi på nogen måde skaffe de data fra
-  tidligere måneder? Et halvt år tilbage eller sådan? Altså temperaturen og priserne". The first
-  time its job runs it notes the 183 days before that day and fetches them once, a source at a
-  time, in a thread of its own: Open-Meteo's archive for the hours' temperature, up to the week
-  the daily job still reaches; Energi Data Service's DayAheadPrices for the whole half year in one
-  question (about 17,700 quarters), made into Danish hours as the daily ones are, a 429's wait
+- **The months back (0.16.0, `backfill.py`; how far is Admin's since 0.17.0).** Søren: "Kan vi
+  på nogen måde skaffe de data fra tidligere måneder? Et halvt år tilbage eller sådan? Altså
+  temperaturen og priserne", and then "Kan du udvide til at data hente længere tilbage?". Admin →
+  Opsætning → Bilregnskab → Hent bagud says how far before the day the job first ran (`carBackMonths`:
+  6, 12, 24, 36 or 60 months; 24 at first, as 0.16 fetched 183 days). Chosen further back later,
+  the temperature and the spot prices go on from where they reached (`since`) and the fuel is read
+  again over the whole of it; chosen shorter, nothing is deleted. The sources reach that far:
+  Open-Meteo's archive from 1940, Elspotprices hour by hour until 30 September 2025, the grid
+  tariffs and Energinet's charges in DatahubPricelist from 2020–2021, the bulletin from 2005. It
+  fetches each once, a source at a time, in a thread of its own: Open-Meteo's archive for the hours'
+  temperature, up to the week the daily job still reaches; Energi Data Service's DayAheadPrices
+  from 1 October 2025, when the day-ahead market went to quarters, and its Elspotprices by the hour
+  before that, one question each (DayAheadPrices for the first half year was about 17,700 quarters),
+  made into Danish hours as the daily ones are, a row without a price left out, a 429's wait
   kept over a restart and shared with DK live's question for the same prices (`energy.block`),
-  as either asking during the other's wait may prolong it; and the charges from the chosen tariff's rows, which the daily question
-  already brings 400 days back, so no question of their own: the days without charges get them
-  every turn, and at once when the daily job has the rows of a tariff Admin just chose. Only
+  as either asking during the other's wait may prolong it; and the charges from the chosen tariff's
+  rows, which the daily question brings from 400 days before the first day fetched (a row's
+  ValidFrom can lie that far before a day it holds for), asked again at once when that reaches
+  further back: the days without charges get them every turn, and whenever the daily job has new
+  rows. The elafgift then was not 2026's 0.8 øre: 76.1 øre per kWh in 2024 and 72 in 2025, before VAT. Only
   what is missing is written, so a day logged as it happened keeps its figures (a logged day
   without its hours gets them). Yesterday's row is made for the daily job to finish, and the
   days of the last week it made get their weather at the daily job's next turn.
@@ -349,6 +360,9 @@ corrected car corrects the whole log. Each person has their own cars.
   it in the day tables, which show the newest 31 days until all are asked for; the months count
   their days logged and fetched; each part's status is among the sources, and a part not in yet
   is named at the top of the page with when it is tried again ("prøver igen kl. 16:42").
+- **Two years and more on the page (0.17.0).** The log is no longer cut at 400 days, and the page
+  gets its figures to six decimals: two years are about 390 kB, five about a megabyte, asked for
+  every five minutes. The day tables still show the newest 31 days until all are asked for.
 - **The chart by month (0.16.1).** The chart shows a month at a time, the newest first, with
   ‹ and › to go back and forth and "Hele perioden" for the whole log; the axis is the whole month
   also before it is over, and the same in every month, so months can be compared. "Indtil nu"
@@ -408,6 +422,10 @@ electric car saves.
   (fuel-prices.eu, live), as OK's 13.49 and 14.49, against the bulletin's 17.37 and 17.20 on
   30 November: the duty cut explains 2 kr of that, falling prices the rest, if the bulletin's
   level holds; the fuel status shows the two side by side once a bulletin Monday has OK's price.
+- Further back (0.17.0) ran against stand-ins too. On the real service, Elspotprices answered by
+  the hour for 1 January 2023 and up to 30 September 2025, and DayAheadPrices from 1 October 2025,
+  read with the backfill's own code; DatahubPricelist had TREFOR's, Radius's and N1's C tariffs
+  and Energinet's charges from 2020–2021 on, so five years back has charges for those.
 - The half year back ran against stand-ins. Its readers ran on the real answers on 2026-12-09:
   Open-Meteo's archive (176 whole days, no hour missing), DayAheadPrices (17,668 quarters in one
   answer, all 182 days whole, the clocks going back included) and the bulletin's real file (all

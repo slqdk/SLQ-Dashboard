@@ -1,18 +1,22 @@
-"""Half a year back, fetched once: the days before the log began, so the development can be
-followed from further back. Søren, 9 December 2026: "Kan vi på nogen måde skaffe de data fra
-tidligere måneder? Et halvt år tilbage eller sådan? Altså temperaturen og priserne".
+"""The days before the log began, fetched once, so the development can be followed from further
+back. Søren, 9 December 2026: "Kan vi på nogen måde skaffe de data fra tidligere måneder? Et
+halvt år tilbage eller sådan? Altså temperaturen og priserne", and the same day "Kan du udvide
+til at data hente længere tilbage?": how far is Admin's choice, `carBackMonths` (two years at
+first). Asked for further back later, each source goes on from where it reached; asked for
+less, nothing is deleted.
 
-The first time the job runs it notes the half year before that day and fetches it a source
-at a time, each with one question:
+The first time the job runs it notes the months before that day and fetches them a source at
+a time, each with as few questions as it can:
 
 * The temperature hour by hour: Open-Meteo's archive, up to the week the daily job still
   reaches (sources.WEATHER_BACK), which fills in the rest.
-* The spot prices: Energi Data Service's DayAheadPrices for the whole half year, quarter by
-  quarter, made into Danish hours as the daily ones are. History does not change, so it is
-  asked once. A 429's wait is kept, over a restart too, and shared with DK live's question
-  for the same prices (energy.block): asking during the wait may prolong it.
+* The spot prices: Energi Data Service's DayAheadPrices quarter by quarter from 1 October 2025,
+  when the day-ahead market went to quarters, and its Elspotprices hour by hour before that, one
+  question each, made into Danish hours as the daily ones are. History does not change, so it is
+  asked once. A 429's wait is kept, over a restart too, and one for DayAheadPrices is shared with
+  DK live's question for the same prices (energy.block): asking during the wait may prolong it.
 * The grid's and the state's charges: the chosen tariff's rows, which the daily question
-  already brings 400 days back, so no question of its own. The days without them get them
+  brings from a year before the first day fetched (sources._tariff), so no question of its own. The days without them get them
   every turn, and at once when the daily job has the rows of a tariff Admin just chose.
 * Petrol and diesel: OK's API has only the prices of now, and the fuel companies' feeds are
   not licensed for reuse. So it is the European Commission's Weekly Oil Bulletin for
@@ -33,6 +37,7 @@ A failure is recorded by the kind of error, never its text.
 from __future__ import annotations
 
 import bisect
+import calendar
 import io
 import json
 import threading
@@ -47,11 +52,12 @@ from ...core import logs, settings
 from ..dklive import energy, source
 from . import sources, store
 
-DAYS = 183                              # half a year
 KEY = "backfill"                        # what store.state keeps it under
 CHARGES = "backfillCharges"             # the charges' own, as the daily job writes it too
 ARCHIVE = "https://archive-api.open-meteo.com/v1/archive"
 DAY_AHEAD = "https://api.energidataservice.dk/dataset/DayAheadPrices"
+ELSPOT = "https://api.energidataservice.dk/dataset/Elspotprices"
+DAY_AHEAD_FROM = "2025-10-01"           # the day-ahead market by the quarter; Elspotprices has the hours before
 BULLETIN = ("https://energy.ec.europa.eu/document/download/906e60ca-8b6a-44e7-8589-652854d2fd3f_en"
             "?filename=Weekly_Oil_Bulletin_Prices_History_maticni_4web.xlsx")
 SHEET = "Prices with taxes"
@@ -79,6 +85,13 @@ class Unreadable(ValueError):
 
 def _shift(day: str, days: int) -> str:
     return (date.fromisoformat(day) + timedelta(days=days)).isoformat()
+
+
+def _months_back(day: str, months: int) -> str:
+    """The same day `months` months earlier, or that month's last day."""
+    d = date.fromisoformat(day)
+    year, month = divmod(d.year * 12 + d.month - 1 - months, 12)
+    return date(year, month + 1, min(d.day, calendar.monthrange(year, month + 1)[1])).isoformat()
 
 
 def _when(day: str) -> str:
@@ -121,15 +134,26 @@ def _span(days) -> str:
 # ---- what is kept between turns ----
 
 def _held() -> dict:
-    """The half year, fixed the first time: the DAYS days before the day the job first ran.
-    Yesterday is the daily job's to finish, so its row is made then, if the log is without it."""
+    """How far back: Admin's months before the day the job first ran. Asked for further back
+    later, the temperature and the spot prices go on from where they reached (`since`), and the
+    fuel is read again over the whole of it; asked for less, nothing is deleted. Yesterday is
+    the daily job's to finish, so its row is made the first time, if the log is without it."""
+    months = int(settings.load().get("carBackMonths") or 6)
     held = store.state(KEY) or {}
     if not held.get("first"):
         first = store.today()
-        held = {"first": first, "start": _shift(first, -DAYS), "parts": {}}
+        held = {"first": first, "start": _months_back(first, months), "parts": {}}
         store.keep(KEY, held)
         store.make_day(_shift(first, -1))
     held.setdefault("parts", {})
+    wanted = _months_back(held["first"], months)
+    if wanted < held["start"]:
+        for part, p in held["parts"].items():
+            if part in ("temp", "spot") and p.get("done"):
+                p.setdefault("since", held["start"])
+            p.update({"done": False, "next": 0.0, "tries": 0})
+        held["start"] = wanted
+        store.keep(KEY, held)
     return held
 
 
@@ -169,51 +193,88 @@ def status() -> list[dict]:
 
 # ---- the temperature ----
 
+def _upto(held: dict, part: str, end: str) -> str:
+    """The last day a part still has to fetch: the end, or the day before where it reached."""
+    since = (held["parts"].get(part) or {}).get("since")
+    return min(end, _shift(since, -1)) if since else end
+
+
 def _temp(held: dict) -> None:
     s = settings.load()
     start, end = held["start"], _shift(held["first"], -(sources.WEATHER_BACK + 1))
-    params = {"latitude": f"{float(s['homeLat']):.4f}", "longitude": f"{float(s['homeLon']):.4f}",
-              "start_date": start, "end_date": end, "hourly": "temperature_2m,precipitation,snowfall",
-              "timezone": s.get("timezone") or "Europe/Copenhagen"}
-    found = sources.weather_days(source.fetch(ARCHIVE, params=params, timeout=60.0).json())
-    found = {day: v for day, v in found.items() if start <= day <= end}
-    if not found:
-        _record(held, "temp", False, "ingen hele dage i svaret", wait=AFTER_FAILURE)
-        return
-    written = store.fill_weather(found)
-    _record(held, "temp", True, f"{_days(written)} {_span(found)}", done=True)
+    upto = _upto(held, "temp", end)
+    if upto >= start:
+        params = {"latitude": f"{float(s['homeLat']):.4f}", "longitude": f"{float(s['homeLon']):.4f}",
+                  "start_date": start, "end_date": upto, "hourly": "temperature_2m,precipitation,snowfall",
+                  "timezone": s.get("timezone") or "Europe/Copenhagen"}
+        found = sources.weather_days(source.fetch(ARCHIVE, params=params, timeout=120.0).json())
+        found = {day: v for day, v in found.items() if start <= day <= upto}
+        if not found:
+            _record(held, "temp", False, f"ingen hele dage i svaret, prøver igen {_at(time.time() + AFTER_FAILURE)}",
+                    wait=AFTER_FAILURE)
+            return
+        store.fill_weather(found)
+    _record(held, "temp", True, f"{_days(store.count_days(start, end, 'temp'))} {_span([start, end])}", done=True,
+            since=start)
 
 
 # ---- the spot prices ----
 
+def spot_prices(records: list[dict]) -> list[dict]:
+    """Either dataset's rows as DK live's prices: the instant in UTC and kr/kWh. A row without a
+    price is left out rather than counted as free."""
+    out = []
+    for r in records:
+        at, dkk = source.iso_ms(energy.pick(r, "TimeUTC", "HourUTC")), energy.pick(r, "DayAheadPriceDKK", "SpotPriceDKK")
+        if at and isinstance(dkk, (int, float)) and not isinstance(dkk, bool):
+            out.append({"time": at, "dkk": round(dkk / 1000, 5)})
+    return out
+
+
+def _ask_spot(quarters: bool, first: str, last: str, area: str) -> list[dict]:
+    # A day more at each end: the service reads the dates in Danish time, and the days are cut here.
+    params = {"start": _shift(first, -1), "end": _shift(last, 2), "sort": "TimeUTC ASC" if quarters else "HourUTC ASC",
+              "limit": ((date.fromisoformat(last) - date.fromisoformat(first)).days + 4) * (100 if quarters else 25),
+              "filter": json.dumps({"PriceArea": [area]})}
+    return spot_prices(source.fetch(DAY_AHEAD if quarters else ELSPOT, params=params, timeout=180.0).json().get("records") or [])
+
+
 def _spot(held: dict) -> None:
+    """Newest first: DayAheadPrices back to its first day, then Elspotprices for what is older."""
     area = settings.load().get("priceArea") or "DK1"
     start, end = held["start"], _shift(held["first"], -2)
-    blocked = energy.blocked_until() / 1000
-    if blocked > time.time():               # DK live was told to wait: so is this
-        _record(held, "spot", False, f"Energi Data Service har bedt om en pause, prøver igen {_at(blocked)}",
-                wait=blocked - time.time(), quiet=True)
-        return
-    # A day more at each end: the service reads the dates in its own time, the days are Danish.
-    params = {"start": _shift(start, -1), "end": _shift(end, 2), "sort": "TimeUTC ASC", "limit": (DAYS + 4) * 100,
-              "filter": json.dumps({"PriceArea": [area]})}
-    try:
-        records = source.fetch(DAY_AHEAD, params=params, timeout=120.0).json().get("records") or []
-    except httpx.HTTPStatusError as exc:
-        if exc.response.status_code != 429:
-            raise
-        until = time.time() + energy.stated_wait(exc) * 60.0
-        energy.block(int(until * 1000))
-        _record(held, "spot", False, f"Energi Data Service har bedt om en pause (HTTP 429), prøver igen {_at(until)}",
-                wait=until - time.time(), quiet=True, blocked=True)
-        return
-    found = {day: hours for day, hours in sources.spot_days(energy.prices(records)).items() if start <= day <= end}
-    if not found:
-        _record(held, "spot", False, "ingen priser i svaret", wait=AFTER_FAILURE)
-        return
-    written = store.fill_spot(found, area)
+    upto = _upto(held, "spot", end)
+    while upto >= start:
+        quarters = upto >= DAY_AHEAD_FROM
+        first = max(start, DAY_AHEAD_FROM) if quarters else start
+        blocked = energy.blocked_until() / 1000
+        if quarters and blocked > time.time():          # DK live was told to wait: so is this
+            _record(held, "spot", False, f"Energi Data Service har bedt om en pause, prøver igen {_at(blocked)}",
+                    wait=blocked - time.time(), quiet=True)
+            return
+        try:
+            prices = _ask_spot(quarters, first, upto, area)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code != 429:
+                raise
+            until = time.time() + energy.stated_wait(exc) * 60.0
+            if quarters:
+                energy.block(int(until * 1000))
+            _record(held, "spot", False, f"Energi Data Service har bedt om en pause (HTTP 429), prøver igen {_at(until)}",
+                    wait=until - time.time(), quiet=True, blocked=quarters)
+            return
+        found = {day: hours for day, hours in sources.spot_days(prices).items() if first <= day <= upto}
+        if not found:
+            _record(held, "spot", False, f"ingen priser i svaret, prøver igen {_at(time.time() + AFTER_FAILURE)}",
+                    wait=AFTER_FAILURE)
+            return
+        store.fill_spot(found, area)
+        held["parts"]["spot"] = {**(held["parts"].get("spot") or {}), "since": first}
+        store.keep(KEY, held)
+        upto = _shift(first, -1)
     sources.soon("weather")                 # days of the last week, which the daily job gives their weather
-    _record(held, "spot", True, f"{_days(written)} i {area} {_span(found)}", done=True)
+    _record(held, "spot", True, f"{_days(store.count_days(start, end, 'spot'))} i {area} {_span([start, end])}",
+            done=True, since=start)
 
 
 # ---- petrol and diesel: the EU's Weekly Oil Bulletin ----
@@ -380,7 +441,8 @@ def _fuel(held: dict) -> None:
         return
     written, taken_back = store.fill_fuel(found, start, end)
     sources.soon("weather")
-    text = f"{_days(written)}, ugepriser {_span(sorted({monday for _, _, monday in found.values()}))}{_compared(weeks)}"
+    text = (f"{_days(store.count_days(start, end, 'fuel'))} med pris, ugepriser "
+            f"{_span(sorted({monday for _, _, monday in found.values()}))}{_compared(weeks)}")
     # Days after the newest bulletin that the log has no pump price of its own for come with
     # the next bulletin: asked again Friday morning, a few times at most.
     newest, logged = max(weeks), store.logged_fuel(_each(start, end))

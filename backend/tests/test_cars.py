@@ -715,16 +715,19 @@ def _rows_around(today: str) -> list[dict]:
 
 @pytest.fixture
 def history(fresh_db, monkeypatch):
-    """The half year's three sources, standing in, with what each was asked."""
+    """The sources of the months back, standing in, with what each was asked. Half a year back,
+    unless a test asks for more."""
     from app.core import settings
     from app.sections.cars import backfill
     today = _today()
     asked: list[tuple[str, dict]] = []
     answers = {"fail": set(), "busy": False, "until": today}
+    settings.save({"carBackMonths": 6})
 
     def fetch(url, params=None, headers=None, timeout=None):
         params = dict(params or {})
-        name = {backfill.ARCHIVE: "archive", backfill.DAY_AHEAD: "spot", backfill.BULLETIN: "bulletin"}[url]
+        name = {backfill.ARCHIVE: "archive", backfill.DAY_AHEAD: "spot", backfill.ELSPOT: "elspot",
+                backfill.BULLETIN: "bulletin"}[url]
         asked.append((name, params))
         if name in answers["fail"]:
             raise httpx.ConnectError("no route to http://example.invalid?key=secret")
@@ -732,6 +735,16 @@ def history(fresh_db, monkeypatch):
             first, last = date.fromisoformat(params["start_date"]), date.fromisoformat(params["end_date"])
             days = [(first + timedelta(days=i)).isoformat() for i in range((last - first).days + 1)]
             return _Answer(_weather(days, [5.0] * len(days)))
+        if name == "elspot":                                            # by the hour, and some hours without a price
+            tz = settings.tz()
+            at = datetime.combine(date.fromisoformat(params["start"]), datetime.min.time(), tz).astimezone(timezone.utc)
+            stop = datetime.combine(date.fromisoformat(params["end"]), datetime.min.time(), tz).astimezone(timezone.utc)
+            records = []
+            while at < stop:
+                records.append({"HourUTC": at.strftime("%Y-%m-%dT%H:%M:%S"), "PriceArea": "DK1",
+                                 "SpotPriceDKK": None if at.hour == 3 else 900.0})
+                at += timedelta(hours=1)
+            return _Answer({"records": records})
         if name == "spot":
             if answers["busy"]:
                 request = httpx.Request("GET", url)
@@ -761,7 +774,7 @@ def test_the_half_year_before_the_log_is_fetched_once_a_source_at_a_time(history
     backfill.job()
     asked = dict(history["asked"])
     assert sorted(asked) == ["archive", "bulletin", "spot"]
-    start = _shift(today, -183)
+    start = backfill._months_back(today, 6)
     assert (asked["archive"]["start_date"], asked["archive"]["end_date"]) == (start, _shift(today, -8))
     assert (asked["spot"]["start"], asked["spot"]["end"]) == (_shift(start, -1), today)
     assert json.loads(asked["spot"]["filter"]) == {"PriceArea": ["DK1"]}
@@ -886,7 +899,7 @@ def test_the_page_is_told_which_days_were_fetched_afterwards(client, history):
     today = _seed()
     backfill.job()
     log = client.get("/api/s/cars/log").json()
-    assert log["since"] == _shift(today, -183) and log["loggedSince"] == today
+    assert log["since"] == backfill._months_back(today, 6) and log["loggedSince"] == today
     oldest = log["days"][0]
     assert oldest["backfilled"] is True and oldest["fuelWeek"]
     assert oldest["fuel"] == pytest.approx(100 / 18 * (1 + oldest["fuelCold"]) * 14.0)
@@ -967,3 +980,61 @@ def test_the_status_says_how_the_bulletin_and_ok_compared_on_a_monday_both_have(
     text = _named(backfill.status())["Hentet bagud: benzin og diesel"]["text"]
     assert (f"mandag {backfill._when(monday)} var EU's og OK's pris 14,00 og 13,49 kr/l for benzin,"
             " 13,00 og 12,29 kr/l for diesel") in text
+
+
+def test_a_month_back_is_the_same_day_or_the_months_last():
+    from app.sections.cars import backfill
+    assert backfill._months_back("2026-12-09", 24) == "2024-12-09"
+    assert backfill._months_back("2026-05-31", 3) == "2026-02-28" and backfill._months_back("2028-03-31", 1) == "2028-02-29"
+
+
+def test_the_hours_before_the_quarters_come_from_elspotprices_and_a_missing_price_is_left_out():
+    from app.sections.cars import backfill, sources
+    rows = [{"HourUTC": "2025-06-01T22:00:00", "SpotPriceDKK": 500.0}, {"HourUTC": "2025-06-01T23:00:00", "SpotPriceDKK": None},
+            {"TimeUTC": "2025-10-01T10:00:00", "DayAheadPriceDKK": 1234.5}, {"HourUTC": "2025-06-02T00:00:00", "SpotPriceDKK": True}]
+    prices = backfill.spot_prices(rows)
+    assert [p["dkk"] for p in prices] == [0.5, 1.2345]
+    assert sources.spot_days(prices)["2025-06-02"][0] == 0.5                 # midnight in Denmark
+
+
+def test_further_back_goes_on_from_where_each_part_reached(history):
+    from app.core import settings
+    from app.sections.cars import backfill, store
+    store.keep("backfill", {"first": "2026-12-09", "start": "2026-06-09", "parts": {
+        "temp": {"done": True, "ok": True, "text": "", "at": 0}, "spot": {"done": True, "ok": True, "text": "", "at": 0},
+        "fuel": {"done": True, "ok": True, "text": "", "at": 0, "method": backfill.FUEL_METHOD}}})
+    settings.save({"carBackMonths": 24})
+    backfill.job()
+    asked = [(name, params) for name, params in history["asked"]]
+    archive = next(p for name, p in asked if name == "archive")
+    assert (archive["start_date"], archive["end_date"]) == ("2024-12-09", "2026-06-08")
+    quarters, hours = next(p for name, p in asked if name == "spot"), next(p for name, p in asked if name == "elspot")
+    assert (quarters["start"], quarters["end"]) == ("2025-09-30", "2026-06-10")     # from DayAheadPrices' first day
+    assert (hours["start"], hours["end"]) == ("2024-12-08", "2025-10-02")           # and the hours before it
+    assert [name for name, _ in asked].count("bulletin") == 1
+    held = store.state("backfill")
+    assert held["start"] == "2024-12-09" and all(held["parts"][p]["done"] for p in ("temp", "spot"))
+    assert held["parts"]["fuel"]["ok"] and held["parts"]["fuel"]["method"] == backfill.FUEL_METHOD
+    oldest = _row("2024-12-09")
+    assert oldest["backfilled"] and oldest["tempHours"] and oldest["spot"][4] is None and oldest["spot"][5] == 0.9   # 03 UTC: 04 here
+    assert _row("2025-10-01")["spot"] == [0.6] * 24
+    history["asked"].clear()
+    settings.save({"carBackMonths": 6})                                 # less: nothing asked, nothing deleted
+    backfill.job()
+    assert history["asked"] == [] and store.state("backfill")["start"] == "2024-12-09" and _row("2024-12-09")["spot"]
+
+
+def test_the_tariffs_rows_reach_a_year_before_the_first_day_fetched(upstream):
+    from app.core import settings
+    from app.sections.cars import sources, store
+    store.keep("backfill", {"first": upstream["today"], "start": "2024-12-09", "parts": {}})
+    settings.save({"carTariff": f"{GLN}|C"})
+    sources.job()
+    asked = [p for name, p in upstream["asked"] if name == "tariff"]
+    assert len(asked) == 1 and asked[0]["start"] == "2023-11-05"         # 400 days before
+    sources.job()
+    assert len([p for name, p in upstream["asked"] if name == "tariff"]) == 1
+    store.keep("backfill", {"first": upstream["today"], "start": "2023-12-09", "parts": {}})     # further back
+    sources.job()
+    asked = [p for name, p in upstream["asked"] if name == "tariff"]
+    assert len(asked) == 2 and asked[1]["start"] == "2022-11-04"

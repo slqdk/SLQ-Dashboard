@@ -89,10 +89,13 @@ check(offAtFirst.join() === 'LogMyLife,SLQ DL', `the sections off at first: ${of
 for (const box of await sectionBoxes.all()) await box.check()
 await page.locator('fieldset:has(legend:text-is("FamilyLog")) input').first().fill(`${MOCK}/familylog`)
 await page.locator('fieldset:has(legend:text-is("Musik")) input').first().fill(`${MOCK}/music`)
-const tariff = 'fieldset:has(legend:text-is("Bilregnskab")) select'
+const tariff = 'fieldset:has(legend:text-is("Bilregnskab")) label:has-text("Netselskab og tarif") select'
 await page.waitForSelector(`${tariff} option[value="5790000000001|C"]`, { state: 'attached', timeout: 15_000 })
 check(await page.locator(`${tariff} option`).count() === 3, 'the grid tariffs to choose from, household tariffs only')
 await page.selectOption(tariff, '5790000000001|C')
+const back = 'fieldset:has(legend:text-is("Bilregnskab")) label:has-text("Hent bagud") select'
+check(await page.inputValue(back) === '24' && await page.locator(`${back} option`).count() === 5,
+  'how far back Bilregnskab fetches is chosen in Admin, two years at first')
 await page.locator('fieldset:has(legend:text-is("Bilregnskab")) input').fill('4')
 await page.locator('fieldset:has(legend:has-text("DK live")) input[type="password"]').nth(0).fill('mock-ais-key-1')
 await page.locator('fieldset:has(legend:has-text("DK live")) input[type="password"]').nth(1).fill('mock-rejse-key-2')
@@ -381,8 +384,8 @@ check(splits.length === 2 && splits.every((s) => s.includes("er EU's ugepris, ik
 await page.click('.cars-more')
 const allRows = await page.locator('.cars-days').first().locator('tbody tr:not(.cars-split)').count()
 const oldest = await page.locator('.cars-days').first().locator('tbody tr:not(.cars-split)').last().locator('td').allTextContents()
-check(allRows > 150 && oldest.filter((t) => /^\d+ kr$/.test(t)).length >= 2 && /\d,\d+/.test(oldest[1]),
-  `"Vis alle" shows the half year, its oldest day with a fuel price and the electric car's power from the tariff Admin chose: ${allRows} days, ${oldest.join(' | ')}`)
+check(allRows > 700 && oldest.filter((t) => /^\d+ kr$/.test(t)).length >= 2 && /\d,\d+/.test(oldest[1]),
+  `"Vis alle" shows the two years, its oldest day with a fuel price and the electric car's power from the tariff Admin chose: ${allRows} days, ${oldest.join(' | ')}`)
 await page.click('.cars-more')
 check(/hentet bagud\)/.test(await page.locator('.cars-table:not(.cars-days)').first().textContent()), 'the months say how many of their days were fetched afterwards')
 check(await page.locator(`.cars-how a[href="https://energy.ec.europa.eu/data-and-analysis/weekly-oil-bulletin_en"]`).count() === 1

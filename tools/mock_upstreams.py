@@ -341,6 +341,20 @@ def day_ahead(query: dict | None = None) -> dict:
     return {"records": records}
 
 
+def elspot_prices(query: dict) -> dict:
+    """Energi Data Service's Elspotprices, by the hour, as it has them until 30 September 2025."""
+    start = datetime.fromisoformat(query["start"][0]).replace(tzinfo=CPH)
+    stop = min(datetime.fromisoformat(query["end"][0]).replace(tzinfo=CPH), datetime(2025, 10, 1, tzinfo=CPH))
+    records, at = [], start.astimezone(timezone.utc)
+    while at < stop:
+        local = at.astimezone(CPH)
+        value = .55 + .1 * math.cos((local.timetuple().tm_yday - 15) / 365 * 2 * math.pi) + .35 * math.exp(-((local.hour - 18) ** 2) / 6)
+        records.append({"HourUTC": stamp(at), "HourDK": stamp(local.replace(tzinfo=None)), "PriceArea": "DK1",
+                        "SpotPriceDKK": round(value * 1000, 2), "SpotPriceEUR": round(value * 134, 2)})
+        at += timedelta(hours=1)
+    return {"total": len(records), "records": records}
+
+
 def open_meteo_archive(query: dict) -> dict:
     """Open-Meteo's archive: the hours from one date to another, with the seasons."""
     first = datetime.fromisoformat(query["start_date"][0])
@@ -380,7 +394,7 @@ def bulletin_xlsx() -> bytes:
     rows = [f'<row r="1">{"".join(text(f"{c}1", h) for c, h in zip(letters, heads))}</row>',
             f'<row r="2">{text("G2", "Euro-super 95  (I)")}</row>',
             f'<row r="3">{text("A3", "Date")}{text("G3", "1000 l")}{text("H3", "1000 l")}</row>']
-    for week in range(40):
+    for week in range(320):
         monday = newest - timedelta(days=7 * week)
         petrol = 14.2 + .6 * math.sin(week / 4) - week * .01
         diesel = 13.1 + .5 * math.sin(week / 5 + 1)
@@ -389,7 +403,7 @@ def bulletin_xlsx() -> bytes:
                     f'{number(f"C{r}", 1810.5)}{text(f"E{r}", "DK_")}{number(f"F{r}", rate)}'
                     f'{number(f"G{r}", round(petrol * rate * 1000, 4))}{number(f"H{r}", round(diesel * rate * 1000, 4))}'
                     f'{text(f"J{r}", "SE_")}{number(f"K{r}", 0.0903)}{number(f"L{r}", 1408.2)}</row>')
-    rows.append(f'<row r="{4 + 42}">{text(f"A{4 + 42}", "Notes:")}</row>')
+    rows.append(f'<row r="{4 + 322}">{text(f"A{4 + 322}", "Notes:")}</row>')
     main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
     rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
     sheet = '<worksheet xmlns="{}"><sheetData>{}</sheetData></worksheet>'
@@ -452,7 +466,7 @@ def pricelist(query: dict) -> dict:
     """DatahubPricelist: the list of household tariffs when asked for columns, otherwise the
     tariffs' prices hour by hour and Energinet's charges."""
     year = now().astimezone(CPH).year
-    since, until = f"{year - 1}-10-01T00:00:00", f"{year + 1}-04-01T00:00:00"
+    since, until = f"{year - 6}-01-01T00:00:00", f"{year + 1}-04-01T00:00:00"     # far enough back for any backfill
     rows = []
     for owner, gln, code, note, (night, day, peak) in MOCK_GRID:
         hours = {f"Price{h + 1}": night if h < 6 else peak if 17 <= h < 21 else day for h in range(24)}
@@ -460,9 +474,12 @@ def pricelist(query: dict) -> dict:
                      "ValidFrom": since, "ValidTo": until, **hours})
         rows.append({"ChargeOwner": owner, "GLN_Number": gln, "ChargeType": "D03", "ChargeTypeCode": f"{code}-P",
                      "Note": "Nettarif C Produktion", "ValidFrom": since, "ValidTo": until, "Price1": 0.01})
-    for code, note, price in (("40000", "Transmissions nettarif", 0.043), ("41000", "Systemtarif", 0.072), ("EA-001", "Elafgift", 0.008)):
-        rows.append({"ChargeOwner": None, "GLN_Number": "5790000432752", "ChargeType": "D03", "ChargeTypeCode": code, "Note": note,
-                     "ValidFrom": f"{year}-01-01T00:00:00", "ValidTo": f"{year + 1}-01-01T00:00:00", "Price1": price})
+    for back in range(7):                     # a row a year, as Energinet has them; the tax on power was high until 2026
+        first = year - back
+        for code, note, price in (("40000", "Transmissions nettarif", 0.043), ("41000", "Systemtarif", 0.072),
+                                  ("EA-001", "Elafgift", 0.008 if first >= 2026 else 0.72)):
+            rows.append({"ChargeOwner": None, "GLN_Number": "5790000432752", "ChargeType": "D03", "ChargeTypeCode": code, "Note": note,
+                         "ValidFrom": f"{first}-01-01T00:00:00", "ValidTo": f"{first + 1}-01-01T00:00:00", "Price1": price})
     if "columns" in query:
         keep = query["columns"][0].split(",")
         rows = [{k: r.get(k) for k in keep} for r in rows]
@@ -750,6 +767,8 @@ class Handler(BaseHTTPRequestHandler):
         if host == "api.energidataservice.dk":
             if rest.endswith("DatahubPricelist"):
                 return self._json(pricelist(query))
+            if rest.endswith("Elspotprices"):
+                return self._json(elspot_prices(query))
             return self._json(energy_now() if rest.endswith("PowerSystemRightNow") else day_ahead(query))
         if host == "via.ritzau.dk":
             return self._text(politi(), "application/rss+xml")

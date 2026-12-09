@@ -236,8 +236,10 @@ function Secret({ label, name, setup, value, onChange }: {
   )
 }
 
+const CAR_BACK: [number, string][] = [[6, 'Et halvt år'], [12, 'Et år'], [24, 'To år'], [36, 'Tre år'], [60, 'Fem år']]
+
 /** Bilregnskab: the grid company's household tariff, from the list the section's job keeps,
- *  and the power company's own addition. */
+ *  the power company's own addition, and how far back the days before the log are fetched. */
 function CarSetup({ form, pins, change, status }: {
   form: Record<string, unknown>; pins: Record<string, string>; change: (key: string, value: unknown) => void
   status: React.ReactNode
@@ -263,6 +265,13 @@ function CarSetup({ form, pins, change, status }: {
       </label>
       <Field label="Elselskabets tillæg, øre pr. kWh uden moms" name="carMarkup" type="number" form={form} pins={pins} onChange={change}
         hint="Det, elselskabet lægger oven på spotprisen. Står på elregningen." />
+      <label>Hent bagud
+        <select value={String(form.carBackMonths ?? 24)} onChange={(e) => change('carBackMonths', Number(e.target.value))}>
+          {CAR_BACK.map(([months, label]) => <option key={months} value={months}>{label}</option>)}
+        </select>
+        <span className="meta">Hvor langt før loggen begyndte priser og temperatur hentes. Længere tilbage hentes ved næste kørsel;
+          vælges kortere, slettes intet.</span>
+      </label>
       <p className="note">Netselskabet står på elregningen. Tariffen giver strømmens pris time for time, så Bilregnskab kan regne på at lade i de billigste timer og på at lade ved hjemkomst kl. 17, hvor tariffen er højest.</p>
     </fieldset>
   )
@@ -423,7 +432,7 @@ function SetupPage({ onAuthLost, onSectionsChanged }: { onAuthLost: () => void; 
   const save = async (e: React.FormEvent) => {
     e.preventDefault()
     const keys = ['publicUrl', 'timezone', 'homeName', 'homeLat', 'homeLon', 'googleClientId', 'sectionsOff',
-      'dkliveLayers', 'priceArea', 'photoContact', 'familylogUrl', 'musicUrl', 'go2rtcUrl', 'nordnetMode', 'carTariff', 'carMarkup']
+      'dkliveLayers', 'priceArea', 'photoContact', 'familylogUrl', 'musicUrl', 'go2rtcUrl', 'nordnetMode', 'carTariff', 'carMarkup', 'carBackMonths']
     const body: Record<string, unknown> = {}
     for (const key of keys) if (!pins[key]) body[key] = form[key]
     for (const key of ['googleClientSecret', 'youtubeApiKey', ...MAP_KEYS.map((k) => k.name)]) {

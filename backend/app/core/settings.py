@@ -63,6 +63,7 @@ DEFAULTS: dict = {
     # ---- Bilregnskab ----
     "carTariff": "",            # GLN|charge code: the home's grid tariff, from Energi Data Service
     "carMarkup": 0.0,           # øre/kWh before VAT: the power company's own addition to the spot price
+    "carBackMonths": 24,        # how far back before the log began its prices and temperature are fetched
     "nordnetApiKey": "",        # never sent back to the browser
 }
 
@@ -83,6 +84,7 @@ NORDNET_MODES = ("off", "api", "csv")
 PRICE_AREAS = ("DK1", "DK2")
 CAR_TARIFF = re.compile(r"^(\d{13}\|[^|\s][^|\n]{0,39})?$")
 MAX_MARKUP = 200.0
+CAR_BACK_MONTHS = (6, 12, 24, 36, 60)
 DKLIVE_LAYERS = ("flights", "military", "airports", "ships", "flow", "traffic", "trains", "autobahn", "webcams",
                  "alarms", "radar", "forecast", "lightning", "wind", "sealevel", "navwarnings", "interconnect",
                  "energy")
@@ -200,6 +202,10 @@ def _clean(key: str, value):
         if not 0 <= number <= MAX_MARKUP:
             raise Invalid(f"carMarkup skal være mellem 0 og {MAX_MARKUP:g} øre/kWh.")
         return number
+    if key == "carBackMonths":
+        if isinstance(value, bool) or value not in CAR_BACK_MONTHS:
+            raise Invalid("carBackMonths skal være 6, 12, 24, 36 eller 60 måneder.")
+        return int(value)
     if key == "nordnetMode":
         if value not in NORDNET_MODES:
             raise Invalid("nordnetMode skal være off, api eller csv.")

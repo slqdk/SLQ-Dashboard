@@ -212,18 +212,31 @@ def tariff_name() -> str:
     return held.get("name", "") if held.get("key") == f"{gln}|{code}" else ""
 
 
+def window() -> str:
+    """How far back the chosen tariff's rows are asked for: 400 days, and as far before the
+    first day fetched afterwards (backfill.py), as a row's ValidFrom can lie that far before a
+    day it is valid on."""
+    first = date.fromisoformat(store.today()) - timedelta(days=400)
+    back = (store.state("backfill") or {}).get("start")
+    if back:
+        first = min(first, date.fromisoformat(back) - timedelta(days=400))
+    return first.isoformat()
+
+
 def _tariff() -> None:
-    """The chosen tariff's rows: once a day, and at once when Admin chose another."""
+    """The chosen tariff's rows: once a day, at once when Admin chose another, and when the
+    days fetched afterwards reach further back than the rows."""
     gln, code = chosen()
     if not gln:
         _status.pop("tariff", None)
         return
     held = store.state("tariff") or {}
-    if held.get("key") == f"{gln}|{code}" and not _due("tariff"):
+    wanted = window()
+    if held.get("key") == f"{gln}|{code}" and not _due("tariff") and (held.get("from") or "9999") <= wanted:
         return
     params = {"filter": json.dumps({"ChargeType": ["D03"], "GLN_Number": [gln, ENERGINET],
                                     "ChargeTypeCode": [code, *STATE_CHARGES]}),
-              "start": "now-P400D", "end": "now+P400D", "limit": 5000}
+              "start": wanted, "end": "now+P400D", "limit": 5000}
     try:
         rows = source.fetch(PRICELIST, params=params).json().get("records") or []
     except (httpx.HTTPError, ValueError, AttributeError) as exc:
@@ -235,12 +248,10 @@ def _tariff() -> None:
         return
     newest = max(company, key=lambda r: str(r.get("ValidFrom")))
     name = f"{newest.get('ChargeOwner') or gln}, {newest.get('Note') or code}"
-    fresh = held.get("key") != f"{gln}|{code}"
-    store.keep("tariff", {"key": f"{gln}|{code}", "name": name, "rows": rows, "at": time.time()})
+    store.keep("tariff", {"key": f"{gln}|{code}", "name": name, "rows": rows, "at": time.time(), "from": wanted})
     _done("tariff", name)
-    if fresh:                               # a tariff just chosen: the days before get it at once
-        from . import backfill
-        backfill.charges()
+    from . import backfill                  # the days before get the rows at once
+    backfill.charges()
 
 
 def tariff_choices(records: list[dict], day: str) -> list[dict]:
