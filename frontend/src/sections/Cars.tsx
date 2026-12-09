@@ -10,6 +10,7 @@ const API = '/api/s/cars'
 const REFRESH_SECONDS = 300
 const ARRIVAL_KEY = 'slq-cars-arrival'
 const OPEN_EV_DATA = 'https://github.com/KilowattApp/open-ev-data'
+const WINTER_STUDY = 'https://www.inputmag.dk/saa-mange-kilometer-koster-vinterkulden-din-elbil/'
 const FUEL_WORD: Record<FuelType, string> = { petrol: 'Benzin', diesel: 'Diesel' }
 const FUEL_CAR: Record<FuelType, string> = { petrol: 'Benzinbil', diesel: 'Dieselbil' }
 
@@ -653,8 +654,13 @@ function HowItIsCounted({ log, catalogue }: { log: CarLog; catalogue: EvCatalogu
         </li>
         <li>
           Kulde: en elbil kører kortere i koldt vejr, fordi den varmer kabinen op med batteriet, og et koldt batteri tager mindre strøm tilbage.
-          Her bruger den op til 25 % mere ved −5 °C, 15 % med varmepumpe, regnet fra 15 °C og ned. FDM måler 20–30 % om vinteren.
-          Benzin og diesel varmer med motorens spildvarme og bruger 6 % mere. Det er skøn, ikke målinger.
+          Her følger den Recurrents undersøgelse af over 59.000 elbiler af 39 modeller
+          (<a href={WINTER_STUDY} target="_blank" rel="noopener noreferrer">iNPUT, 7. december 2026</a>): i snit er 78 % af
+          rækkevidden tilbage ved 0 °C og 69 % ved −7 °C. Med varmepumpe regnes 7 og 6 procentpoint mere, som for den samme
+          Tesla Model S med og uden. Imellem og under går det i lige linjer, fra hele rækkevidden ved 15 °C og ned til −15 °C,
+          og bilen bruger lige så meget mere strøm pr. km, som den mister af rækkevidden. Det er et gennemsnit: ved 0 °C havde
+          en Tesla Model S med varmepumpe 90 % tilbage og den oprindelige Toyota bZ4X 70 %. Benzin og diesel varmer med
+          motorens spildvarme og bruger 6 % mere ved −5 °C; det er et skøn.
         </li>
         <li>
           Faste udgifter fordeles på gruppens km om året og ligger i prisen pr. 100 km hver dag: 10.000 kr om året

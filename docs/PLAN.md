@@ -21,6 +21,7 @@ Last updated 2026-12-08. Read this before changing anything.
 | Bilregnskab, 2026-12-08 evening | "Kørsel (km) pr bil er individuel", and "hvis jeg ændre bilernes data eller km pr år så skal beregningerne følge med". Asked whether the fixed costs count in the consumption, "pr dag": they do from 0.13.0, spread on each car's own km |
 | Bilregnskab, 2026-12-08 late | Two groups replace the four cars: "En Primær bil, og en sekundær bil. begge kategorier har EN elbil, og EN brændstof bil", the fuel chosen in each, primary on the left and secondary on the right. "Primær el og brændstoff bil har samme km om året... samme med sekundær": "Pointen er at sammenligne hvad forskellen er". He writes the cars in again himself |
 | Bilregnskab, 2026-12-08, 22:24 | A "Med på siden" switch "ved hver bil", and the cars in a popup, "så den ikke kommer til at ligge langt nede når der kommer mere data" |
+| Bilregnskab, 2026-12-09 | Søren sent iNPUT's article on Recurrent's winter study ("Så mange kilometer koster vinterkulden din elbil", 7 December 2026); the electric cars' cold follows it from 0.15.1 |
 | Target | Desktop PCs. Phones only have to work |
 | Platform | A new system of its own, in its own Proxmox container |
 | FamilyLog | The new system reads FamilyLog through an API. It can search, never post |
@@ -297,10 +298,17 @@ corrected car corrects the whole log. Each person has their own cars.
   Tarifmodel 3.0's peak tariff is on: a dashed line per electric car, shown when
   asked for (the choice is the browser's). Both electric cars share the charger at home, and each
   pays for its own kWh. Fixed fees per month do not depend on the kWh and are left out.
-- **Cold.** An electric car goes shorter in winter: FDM measures 20–30 % more consumption.
-  The model adds up to 25 % at −5 °C (15 % with a heat pump), evenly from 15 °C down and on
-  to −15 °C, and 6 % for petrol and diesel. Estimates on FDM's basis, said on the page, and
-  each electric car's tile says what the cold adds today.
+- **Cold.** An electric car goes shorter in winter. Since 0.15.1 the share of the range it
+  keeps follows Recurrent's study of more than 59,000 electric cars of 39 models, as iNPUT
+  reported it (7 December 2026): 78 % at 0 °C and 69 % at −7 °C on average. With a heat pump 7
+  and 6 points more, as the same Tesla Model S kept with one (Recurrent: up to about 8). Straight
+  lines between the points, from all of it at 15 °C, and on below −7 °C as from 0 °C to −7 °C,
+  down to −15 °C (`model.RANGE_KEPT`); the car uses as much more per km as the range it lost.
+  It is an average: at 0 °C a Model S with a heat pump kept 90 % and the original Toyota bZ4X
+  70 %. Until 0.15.0 the model added 25 % at −5 °C (15 % with a heat pump), on FDM's 20–30 %,
+  which kept 84 % at 0 °C against the study's 78. Petrol and diesel use 6 % more at −5 °C, an
+  estimate. The page says where the figures come from, and each electric car's tile says what
+  the cold adds today.
 - **Temperature.** Open-Meteo, the hours of yesterday and today at home, every three hours.
 
 The page shows, per group, today's cost per 100 km in each car, each electric car's range on a

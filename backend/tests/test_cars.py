@@ -43,6 +43,23 @@ STATE = 0.043 + 0.072 + 0.008
 
 # ---------- the model ----------
 
+# Recurrent's study, via iNPUT: 78 % of the range at 0 °C and 69 % at -7 °C, and 7 and 6
+# points more with a heat pump. The days below are at -5 °C, five sevenths of the way.
+PLAIN_AT_MINUS_5 = 0.78 - 0.09 * 5 / 7
+HEAT_PUMP_AT_MINUS_5 = 0.85 - 0.10 * 5 / 7
+
+
+def test_an_electric_car_keeps_the_range_recurrent_measured():
+    from app.sections.cars import model
+    assert model.range_kept(None, False) == model.range_kept(15, False) == model.range_kept(25, True) == 1.0
+    assert model.range_kept(0, False) == pytest.approx(0.78) and model.range_kept(-7, False) == pytest.approx(0.69)
+    assert model.range_kept(0, True) == pytest.approx(0.85) and model.range_kept(-7, True) == pytest.approx(0.75)
+    assert model.range_kept(7.5, False) == pytest.approx(0.89)                     # halfway from 15 °C to 0 °C
+    assert model.range_kept(-5, True) == pytest.approx(HEAT_PUMP_AT_MINUS_5)
+    assert model.range_kept(-15, False) == model.range_kept(-30, False) == pytest.approx(0.69 - 0.09 * 8 / 7)
+    assert model.range_kept(-15, True) > model.range_kept(-15, False)
+
+
 def test_cold_counts_below_fifteen_degrees_and_stops_at_minus_fifteen():
     from app.sections.cars import model
     assert model.cold(15, 0.25) == model.cold(25, 0.25) == model.cold(None, 0.25) == 1.0
@@ -55,9 +72,9 @@ def test_an_electric_car_goes_shorter_in_the_cold_and_a_heat_pump_helps():
     from app.sections.cars import model
     cars = dict(model.DEFAULT_PROFILE, evKwh=17.0, evBattery=60.0, chargeLoss=10.0)
     assert model.range_km(dict(cars, evHeatPump=True), 20) == pytest.approx(60 / 17 * 100)
-    assert model.range_km(dict(cars, evHeatPump=False), -5) == pytest.approx(60 / (17 * 1.25) * 100)
-    assert model.range_km(dict(cars, evHeatPump=True), -5) == pytest.approx(60 / (17 * 1.15) * 100)
-    assert model.ev_kwh(dict(cars, evHeatPump=True), -5) == pytest.approx(17 * 1.15 * 1.1)
+    assert model.range_km(dict(cars, evHeatPump=False), -5) == pytest.approx(60 / 17 * 100 * PLAIN_AT_MINUS_5)
+    assert model.range_km(dict(cars, evHeatPump=True), -5) == pytest.approx(60 / 17 * 100 * HEAT_PUMP_AT_MINUS_5)
+    assert model.ev_kwh(dict(cars, evHeatPump=True), -5) == pytest.approx(17 / HEAT_PUMP_AT_MINUS_5 * 1.1)
 
 
 def test_charging_takes_the_cheapest_hours_at_home_or_starts_on_coming_home():
@@ -92,7 +109,7 @@ def test_a_day_costs_what_its_prices_and_its_cold_say():
     from app.sections.cars import model
     cars = dict(model.DEFAULT_PROFILE)                     # 15,000 km, 17 kWh, heat pump, 90 % at home
     got = model.day_costs(_day(), cars, 0.0)
-    per_100 = 17 * 1.15 * 1.1
+    per_100 = 17 / HEAT_PUMP_AT_MINUS_5 * 1.1
     smart, arrival = (0.1 + 0.2) * 1.25, (1.5 + 0.6) * 1.25
     assert got["evKwh"] == pytest.approx(per_100)
     assert got["elSmart"] == pytest.approx(smart) and got["elArrival"] == pytest.approx(arrival)
@@ -100,7 +117,7 @@ def test_a_day_costs_what_its_prices_and_its_cold_say():
     assert got["evArrival"] == pytest.approx(per_100 * (0.9 * arrival + 0.1 * 3.5))
     assert got["fuel"] == pytest.approx(100 / 18 * 1.06 * 13.59)                # petrol, 18 km/l
     assert got["fuel2"] == pytest.approx(100 / 22 * 1.06 * 12.29)               # diesel, 22 km/l
-    assert got["evCold"] == pytest.approx(0.15) and got["fuelCold"] == pytest.approx(0.06)
+    assert got["evCold"] == pytest.approx(1 / HEAT_PUMP_AT_MINUS_5 - 1) and got["fuelCold"] == pytest.approx(0.06)
     nothing = model.day_costs({"day": "2026-12-08"}, cars, 0.0)
     assert [nothing[c] for c in model.CARS] == [None] * len(model.CARS)
     assert model.day_costs(_day(), dict(cars, homeShare=0), 0.0)["ev"] == pytest.approx(per_100 * 3.5)
@@ -110,11 +127,11 @@ def test_a_second_electric_car_is_counted_with_its_own_figures_or_not_at_all():
     from app.sections.cars import model
     cars = dict(model.DEFAULT_PROFILE, ev2Kwh=20.0, ev2Battery=80.0, ev2HeatPump=False)
     got = model.day_costs(_day(), cars, 0.0)
-    per_100 = 20 * 1.25 * 1.1                                                   # no heat pump: +25 % at -5 °C
+    per_100 = 20 / PLAIN_AT_MINUS_5 * 1.1                                       # no heat pump
     smart = (0.1 + 0.2) * 1.25
-    assert got["ev2Kwh"] == pytest.approx(per_100) and got["ev2Cold"] == pytest.approx(0.25)
+    assert got["ev2Kwh"] == pytest.approx(per_100) and got["ev2Cold"] == pytest.approx(1 / PLAIN_AT_MINUS_5 - 1)
     assert got["ev2"] == pytest.approx(per_100 * (0.9 * smart + 0.1 * 3.5))
-    assert got["range2Km"] == pytest.approx(80 / (20 * 1.25) * 100)
+    assert got["range2Km"] == pytest.approx(80 / 20 * 100 * PLAIN_AT_MINUS_5)
     assert got["ev"] < got["ev2"]                                                # the first has a heat pump and uses less
     alone = model.day_costs(_day(), dict(cars, ev2On=False, fuel2On=False), 0.0)
     assert alone["ev2"] is None and alone["ev2Arrival"] is None and alone["fuel2"] is None and alone["range2Km"] is None

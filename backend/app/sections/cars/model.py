@@ -7,22 +7,31 @@ costs changes every day.
 
 Cold is the reason for the temperature: an electric car goes noticeably shorter on a
 charge in winter. It heats the cabin from the battery, a cold battery takes less back
-when braking, and winter tyres roll heavier. FDM measures 20-30 % more consumption in
-winter. A heat pump heats up to three times as efficiently as a heating element, so it
-takes some of that away. A petrol or diesel car loses much less: it heats with the
-engine's waste heat, and only cold starts and thicker oil cost it. The figures below are
-estimates on that basis, not measurements, and the page says so.
+when braking, and winter tyres roll heavier. How much is taken from Recurrent's study of
+more than 59,000 electric cars of 39 models, as iNPUT reported it on 7 December 2026
+(RANGE_KEPT below). A heat pump heats up to three times as efficiently as a heating
+element, so it takes some of that away. A petrol or diesel car loses much less: it heats
+with the engine's waste heat, and only cold starts and thicker oil cost it; its 6 % is an
+estimate, and the page says so.
 """
 from __future__ import annotations
 
 import re
 
 COLD_FROM = 15.0            # °C: no cold factor above this
-REFERENCE = -5.0            # °C: where the factors below are reached
+REFERENCE = -5.0            # °C: where FUEL_COLD is reached
 COLDEST = -15.0             # °C: colder than this counts as this
-EV_COLD = 0.25              # +25 % at -5 °C without a heat pump
-EV_COLD_HEAT_PUMP = 0.15    # +15 % with one
 FUEL_COLD = 0.06            # +6 % at -5 °C for petrol and diesel
+# The share of its mild-weather range an electric car keeps in the cold: on average 78 % at
+# 0 °C and 69 % at -7 °C in Recurrent's study. A heat pump keeps up to about 8 points more:
+# the same Tesla Model S kept 7 points more with one at 0 °C, and 6 at -7 °C, so a car with
+# a heat pump keeps those points more than the average. Straight lines between the points,
+# from all of it at COLD_FROM, and on below -7 °C as from 0 °C to -7 °C, down to COLDEST.
+# The car then uses as much more per km as the range it lost: 1 / the share.
+RANGE_KEPT: dict[bool, tuple[tuple[float, float], ...]] = {
+    False: ((COLD_FROM, 1.0), (0.0, 0.78), (-7.0, 0.69)),
+    True: ((COLD_FROM, 1.0), (0.0, 0.85), (-7.0, 0.75)),
+}
 VAT = 1.25
 EVENING = list(range(17, 24))
 NIGHT = list(range(0, 7))
@@ -166,8 +175,24 @@ def cold(temp: float | None, extra: float) -> float:
     return 1.0 + extra * below / (COLD_FROM - REFERENCE)
 
 
+def range_kept(temp: float | None, heat_pump: bool) -> float:
+    """The share of its mild-weather range an electric car keeps at `temp` (RANGE_KEPT)."""
+    if temp is None:
+        return 1.0
+    points = RANGE_KEPT[heat_pump]
+    temp = max(temp, COLDEST)
+    if temp >= points[0][0]:
+        return 1.0
+    for (warm, kept_warm), (colder, kept_colder) in zip(points, points[1:]):
+        if temp >= colder:
+            return kept_warm + (kept_colder - kept_warm) * (warm - temp) / (warm - colder)
+    (warm, kept_warm), (colder, kept_colder) = points[-2], points[-1]
+    return kept_colder + (kept_colder - kept_warm) * (colder - temp) / (warm - colder)
+
+
 def ev_cold(profile: dict, temp: float | None, car: int = 1) -> float:
-    return cold(temp, EV_COLD_HEAT_PUMP if profile[EV_KEYS[car][2]] else EV_COLD)
+    """The factor on the electric car's consumption: as much more per km as the range it lost."""
+    return 1.0 / range_kept(temp, bool(profile[EV_KEYS[car][2]]))
 
 
 def ev_kwh(profile: dict, temp: float | None, car: int = 1) -> float:
