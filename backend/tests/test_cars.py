@@ -257,12 +257,24 @@ def _weather(days: list[str], temps: list[float], hours: int = 24) -> dict:
     return {"hourly": {"time": times, "temperature_2m": temp, "precipitation": rain, "snowfall": snow}}
 
 
-def test_the_days_temperature_is_the_mean_of_its_hours():
+def test_the_days_weather_keeps_each_hour_and_the_mean():
     from app.sections.cars import sources
     got = sources.weather_days(_weather(["2026-12-06", "2026-12-07"], [2.0, -3.0]))
-    assert got["2026-12-06"] == (pytest.approx(2.0), pytest.approx(12.0), pytest.approx(0.0))
+    assert got["2026-12-06"][:3] == (pytest.approx(2.0), pytest.approx(12.0), pytest.approx(0.0))
     assert got["2026-12-07"][0] == pytest.approx(-3.0) and got["2026-12-07"][2] == pytest.approx(2.4)
+    assert got["2026-12-07"][3] == [-4.0, -2.0] * 12                                 # hour by hour, from midnight
     assert sources.weather_days(_weather(["2026-12-07"], [1.0], hours=10)) == {}      # too few hours
+
+
+def test_the_cold_goes_by_the_hours_from_six_to_eighteen():
+    from app.sections.cars import model
+    hours = [-10.0] * 6 + [5.0] * 13 + [-10.0] * 5                # a cold night, a mild day
+    assert model.driving_temp({"temp": -3.75, "tempHours": hours}) == pytest.approx(5.0)
+    assert model.driving_temp({"temp": -3.75}) == pytest.approx(-3.75)          # logged without hours: the day's mean
+    assert model.driving_temp({"temp": -3.75, "tempHours": [None] * 24}) == pytest.approx(-3.75)
+    got = model.day_costs(_day(tempHours=hours), dict(model.DEFAULT_PROFILE), 0.0)
+    assert got["temp"] == pytest.approx(5.0)
+    assert got["evCold"] == pytest.approx(1 / model.range_kept(5.0, True) - 1)
 
 
 def test_the_charges_are_the_household_tariff_valid_that_day_and_the_states():
@@ -374,7 +386,8 @@ def test_the_job_logs_the_day_from_every_source(upstream):
     sources.job()
     day = _row(upstream["today"])
     assert (day["petrolN"], day["petrolSum"], day["dieselSum"]) == (1, pytest.approx(13.54), pytest.approx(12.29))
-    assert day["temp"] == pytest.approx(-2.0)
+    assert day["temp"] == pytest.approx(-2.0) and day["tempHours"] == [-3.0, -1.0] * 12
+    assert next(p for name, p in upstream["asked"] if name == "weather")["past_days"] == 7     # a week's final hours
     assert day["spot"] == [0.5] * 24 and day["area"] == "DK1"
     assert day["tariffName"] == "Net A/S, Nettarif C"
     assert len(day["tariff"]) == 24 and day["tariff"][18] > day["tariff"][3]

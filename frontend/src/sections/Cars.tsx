@@ -282,8 +282,8 @@ function Today({ log, day, groups }: { log: CarLog; day: CarDay; groups: Group[]
   const cold = day.temp == null
     ? 'Temperaturen er ikke hentet endnu.'
     : day.fuelCold > 0.005
-      ? `${degrees(day.temp)}.${fuels ? ` ${fuels > 1 ? 'Brændstofbilerne' : 'Brændstofbilen'} bruger ${percent(day.fuelCold)} mere i kulden.` : ''}`
-      : `${degrees(day.temp)}. Ingen kulde, der koster ekstra i dag.`
+      ? `${degrees(day.temp)} mellem kl. 6 og 18.${fuels ? ` ${fuels > 1 ? 'Brændstofbilerne' : 'Brændstofbilen'} bruger ${percent(day.fuelCold)} mere i kulden.` : ''}`
+      : `${degrees(day.temp)} mellem kl. 6 og 18. Ingen kulde, der koster ekstra i dag.`
   return (
     <section className="cars-panel cars-today">
       <h2>{cap(shortDay(localDate(day.day)))}: pr. 100 km</h2>
@@ -375,7 +375,7 @@ function DayTable({ days, groups, arrival }: { days: CarDay[]; groups: Group[]; 
             <thead>
               <tr>
                 <th scope="col">Dag</th>
-                <th scope="col">Temp.</th>
+                <th scope="col">Temp. kl. 6–18</th>
                 {g.fuelOn && <th scope="col">{FUEL_WORD[g.fuelType]} kr/l</th>}
                 {g.evOn && <th scope="col">Strøm kr/kWh</th>}
                 {g.evOn && arrival && <th scope="col">Kl. 17 kr/kWh</th>}
@@ -666,7 +666,10 @@ function HowItIsCounted({ log, catalogue }: { log: CarLog; catalogue: EvCatalogu
           Faste udgifter fordeles på gruppens km om året og ligger i prisen pr. 100 km hver dag: 10.000 kr om året
           på 15.000 km er 67 kr pr. 100 km. Jo flere km, jo mindre pr. km. I hvad kørslen har kostet tæller de én gang.
         </li>
-        <li>Temperaturen er døgnets middel hjemme, fra Open-Meteo.</li>
+        <li>
+          Temperaturen er middel af timerne fra kl. 6 til 18 hjemme, når bilerne kører, fra Open-Meteo. For i dag er resten af
+          dagen prognose; dagen efter er tallet endeligt.
+        </li>
         <li>
           Listen over elbiler er fra <a href={OPEN_EV_DATA} target="_blank" rel="noopener noreferrer">Open EV Data ({OPEN_EV_DATA})</a>
           {listed && `, med data fra ${monthName(listed)} ${listed.getFullYear()}`}.

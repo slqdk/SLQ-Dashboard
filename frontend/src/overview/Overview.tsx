@@ -222,7 +222,7 @@ export function Overview({ user, theme, onAuthLost }: { user: User; theme: strin
                       <p className="note">
                         Pr. 100 km {Object.values(b.cars.fixedPer100 ?? {}).some((v) => v > 0) && 'med faste udgifter '}
                         {dayName(b.cars.day, now).toLowerCase()}
-                        {b.cars.temp != null && `, ${one(b.cars.temp)} °C`}
+                        {b.cars.temp != null && `, ${one(b.cars.temp)} °C kl. 6–18`}
                         {(b.cars.on?.ev ?? true) || (b.cars.on?.ev2 ?? true) ? ', elbilerne ladet i de billigste timer.' : '.'}
                       </p>
                     </>

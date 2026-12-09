@@ -22,6 +22,8 @@ COLD_FROM = 15.0            # °C: no cold factor above this
 REFERENCE = -5.0            # °C: where FUEL_COLD is reached
 COLDEST = -15.0             # °C: colder than this counts as this
 FUEL_COLD = 0.06            # +6 % at -5 °C for petrol and diesel
+DRIVING_HOURS = range(6, 19)          # 06:00 to 18:00: the day's temperature is these hours' mean
+DRIVING_HOURS_NEEDED = 10             # of the 13, or the day's mean counts instead
 # The share of its mild-weather range an electric car keeps in the cold: on average 78 % at
 # 0 °C and 69 % at -7 °C in Recurrent's study. A heat pump keeps up to about 8 points more:
 # the same Tesla Model S kept 7 points more with one at 0 °C, and 6 at -7 °C, so a car with
@@ -260,11 +262,23 @@ def fixed_per_100(profile: dict, car: str) -> float:
     return profile[FIXED[car]] / profile[KM[car]] * 100
 
 
+def driving_temp(day: dict) -> float | None:
+    """The day's temperature for the costs: the mean from 06:00 to 18:00, when the cars are
+    driven, rather than over the night too (Søren). A day logged without its hours, as
+    before 0.15.2, has its mean over the whole day."""
+    hours = day.get("tempHours") or []
+    known = [hours[h] for h in DRIVING_HOURS if h < len(hours) and hours[h] is not None]
+    if len(known) >= DRIVING_HOURS_NEEDED:
+        return sum(known) / len(known)
+    return day.get("temp")
+
+
 def day_costs(day: dict, profile: dict, markup_ore: float) -> dict:
     """One day of the log with what 100 km cost in each car, in kr: the day's power or fuel
     and the car's fixed costs per 100 km. None where a price is missing: the day was not
-    watched, or the source did not answer. A car that is not on the page is None throughout."""
-    temp = day.get("temp")
+    watched, or the source did not answer. A car that is not on the page is None throughout.
+    `temp` is the day's temperature from 06:00 to 18:00, which the cold is worked out from."""
+    temp = driving_temp(day)
     prices = hour_prices(day.get("spot"), day.get("tariff"), markup_ore)
     first = _electric(prices, profile, temp, 1) if profile["evOn"] else None
     second = _electric(prices, profile, temp, 2) if profile["ev2On"] else None

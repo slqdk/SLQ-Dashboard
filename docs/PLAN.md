@@ -22,6 +22,7 @@ Last updated 2026-12-08. Read this before changing anything.
 | Bilregnskab, 2026-12-08 late | Two groups replace the four cars: "En Primær bil, og en sekundær bil. begge kategorier har EN elbil, og EN brændstof bil", the fuel chosen in each, primary on the left and secondary on the right. "Primær el og brændstoff bil har samme km om året... samme med sekundær": "Pointen er at sammenligne hvad forskellen er". He writes the cars in again himself |
 | Bilregnskab, 2026-12-08, 22:24 | A "Med på siden" switch "ved hver bil", and the cars in a popup, "så den ikke kommer til at ligge langt nede når der kommer mere data" |
 | Bilregnskab, 2026-12-09 | Søren sent iNPUT's article on Recurrent's winter study ("Så mange kilometer koster vinterkulden din elbil", 7 December 2026); the electric cars' cold follows it from 0.15.1 |
+| Bilregnskab, 2026-12-09, 15:00 | The temperature for the cold is the mean from 6 to 18, not over the whole day and night: "Er det et gennemsnit af temperatur imellem 6 og 18?" ... "Yes. Gør det". And "Kan vi på nogen måde skaffe de data fra tidligere måneder? Et halvt år tilbage", the temperature and the prices |
 | Target | Desktop PCs. Phones only have to work |
 | Platform | A new system of its own, in its own Proxmox container |
 | FamilyLog | The new system reads FamilyLog through an API. It can search, never post |
@@ -309,7 +310,11 @@ corrected car corrects the whole log. Each person has their own cars.
   which kept 84 % at 0 °C against the study's 78. Petrol and diesel use 6 % more at −5 °C, an
   estimate. The page says where the figures come from, and each electric car's tile says what
   the cold adds today.
-- **Temperature.** Open-Meteo, the hours of yesterday and today at home, every three hours.
+- **Temperature.** Open-Meteo, the hours of the last week and today at home, every three hours;
+  the logged days of the last week get their final hours. Each hour is kept (`temp_hours`, since
+  0.15.2) with the day's mean, and the cold is worked out from the mean from 06:00 to 18:00, when
+  the cars are driven (`model.driving_temp`). Today's later hours are a forecast until the next
+  day. A day logged before 0.15.2 without its hours uses its mean over the whole day.
 
 The page shows, per group, today's cost per 100 km in each car, each electric car's range on a
 charge and what the electric car saves; a chart day by day; what the logged days cost at the

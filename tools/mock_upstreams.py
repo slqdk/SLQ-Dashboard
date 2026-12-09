@@ -334,10 +334,12 @@ def day_ahead() -> dict:
 
 def open_meteo(query: dict | None = None) -> dict:
     past = int((query or {}).get("past_days", ["0"])[0])
+    ahead = int((query or {}).get("forecast_days", ["3"])[0])
     base = now().astimezone(CPH).replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=past)
-    hours = [base + timedelta(hours=i) for i in range(72)]
+    count = 24 * max(1, past + ahead) if past else 72
+    hours = [base + timedelta(hours=i) for i in range(count)]
     temp = [round(7.5 + 3.2 * math.sin((h.hour - 9) / 24 * 2 * math.pi) - i * .03, 1) for i, h in enumerate(hours)]
-    rain = [max(0.0, round(1.4 * math.sin(i / 5) - .55, 1)) for i in range(72)]
+    rain = [max(0.0, round(1.4 * math.sin(i / 5) - .55, 1)) for i in range(count)]
     quarter = now().astimezone(CPH).replace(minute=0, second=0, microsecond=0)
     quarters = [quarter + timedelta(minutes=15 * i) for i in range(24)]
     days = [base + timedelta(days=i) for i in range(3)]
@@ -347,7 +349,7 @@ def open_meteo(query: dict | None = None) -> dict:
             "minutely_15": {"time": [q.strftime("%Y-%m-%dT%H:%M") for q in quarters], "precipitation": [0.1 * (i % 5) for i in range(24)],
                             "weather_code": [61] * 24},
             "hourly": {"time": [h.strftime("%Y-%m-%dT%H:%M") for h in hours], "temperature_2m": temp, "precipitation": rain,
-                       "snowfall": [0.0] * 72, "precipitation_probability": [40] * 72, "weather_code": [61 if r else 3 for r in rain]},
+                       "snowfall": [0.0] * count, "precipitation_probability": [40] * count, "weather_code": [61 if r else 3 for r in rain]},
             "daily": {"time": [d.strftime("%Y-%m-%d") for d in days], "weather_code": [61] * 3, "temperature_2m_max": [10.2, 9.2, 8.2],
                       "temperature_2m_min": [4.1, 3.1, 2.1], "precipitation_sum": [3.2, 4.2, 5.2], "precipitation_probability_max": [60] * 3,
                       "sunrise": [(d + timedelta(hours=7, minutes=38)).strftime("%Y-%m-%dT%H:%M") for d in days],

@@ -41,6 +41,7 @@ EVERY = {"fuel": 3600.0, "weather": 3 * 3600.0, "tariff": 24 * 3600.0, "list": 7
 AFTER_FAILURE = 600.0
 KEPT = {"tariff": "tariff", "list": "tariffs"}     # what store.state keeps each under
 FULL_DAY = 20                           # hours of weather a day needs before it counts
+WEATHER_BACK = 7                        # days: the logged days of the last week get their final hours
 NAMES = {"fuel": "OK's pumpepriser", "weather": "Open-Meteo, temperatur", "tariff": "Netselskabets tarif",
          "list": "Listen over tariffer", "spot": "Spotpriser fra DK live"}
 
@@ -116,8 +117,9 @@ def _fuel(today: str) -> None:
 
 # ---- temperature ----
 
-def weather_days(data: dict) -> dict[str, tuple[float, float, float]]:
-    """{day: (mean °C, mm of rain, cm of snow)} for each day with most of its hours."""
+def weather_days(data: dict) -> dict[str, tuple[float, float, float, list]]:
+    """{day: (mean °C, mm of rain, cm of snow, the 24 hours' °C)} for each day with most of
+    its hours; an hour without a temperature is None."""
     hourly = data.get("hourly") or {}
     rains, snows = hourly.get("precipitation") or [], hourly.get("snowfall") or []
     by_day: dict[str, list[tuple]] = {}
@@ -125,24 +127,32 @@ def weather_days(data: dict) -> dict[str, tuple[float, float, float]]:
         if temp is not None:
             rain = rains[i] if i < len(rains) else None
             snow = snows[i] if i < len(snows) else None
-            by_day.setdefault(str(at)[:10], []).append((temp, rain or 0.0, snow or 0.0))
-    return {day: (sum(h[0] for h in hours) / len(hours), sum(h[1] for h in hours), sum(h[2] for h in hours))
-            for day, hours in by_day.items() if len(hours) >= FULL_DAY}
+            by_day.setdefault(str(at)[:10], []).append((int(str(at)[11:13] or 0), temp, rain or 0.0, snow or 0.0))
+    out = {}
+    for day, hours in by_day.items():
+        if len(hours) < FULL_DAY:
+            continue
+        each: list = [None] * 24
+        for hour, temp, _, _ in hours:
+            if 0 <= hour < 24:
+                each[hour] = temp
+        out[day] = (sum(h[1] for h in hours) / len(hours), sum(h[2] for h in hours), sum(h[3] for h in hours), each)
+    return out
 
 
 def _weather(today: str) -> None:
     s = settings.load()
     params = {"latitude": f"{float(s['homeLat']):.4f}", "longitude": f"{float(s['homeLon']):.4f}",
-              "hourly": "temperature_2m,precipitation,snowfall", "past_days": 1, "forecast_days": 1,
+              "hourly": "temperature_2m,precipitation,snowfall", "past_days": WEATHER_BACK, "forecast_days": 1,
               "timezone": s.get("timezone") or "Europe/Copenhagen"}
     try:
         found = weather_days(source.fetch(OPEN_METEO, params=params).json())
     except (httpx.HTTPError, ValueError, AttributeError) as exc:
         _failed("weather", exc)
         return
-    for day, (temp, rain, snow) in found.items():
+    for day, (temp, rain, snow, hours) in found.items():
         if day == today or (day < today and store.has_day(day)):
-            store.set_weather(day, temp, rain, snow)
+            store.set_weather(day, temp, rain, snow, hours)
     if today in found:
         _done("weather", f"{danish(found[today][0], 1)} °C i dag")
     else:

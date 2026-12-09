@@ -1,8 +1,8 @@
 """Bilregnskab's tables: one row a day from the first day the section ran, each person's
 own cars, and what the job keeps between turns.
 
-A day keeps its raw figures: the pump prices seen through the day, the mean temperature
-at home, and the 24 hours' spot prices and grid charges. The costs are worked out when
+A day keeps its raw figures: the pump prices seen through the day, the temperature at home
+hour by hour and as the day's mean, and the 24 hours' spot prices and grid charges. The costs are worked out when
 asked for, with the asker's cars (model.py), so a person who corrects a car corrects the
 whole log. Nothing is deleted: the log is for following the development.
 """
@@ -56,6 +56,11 @@ def migrate_1(con) -> None:
     con.executescript(SCHEMA)
 
 
+def migrate_2(con) -> None:
+    """Each hour's temperature, so the day's is worked out from the hours the cars drive."""
+    con.execute("ALTER TABLE car_days ADD COLUMN temp_hours TEXT")    # JSON: 24 hourly °C at home, Danish hours
+
+
 # ---- what the job keeps ----
 
 def state(key: str):
@@ -94,10 +99,12 @@ def add_fuel(day: str, petrol: float | None, diesel: float | None) -> None:
                         " updated_at=? WHERE day=?", (price, price, price, price, price, db.utcnow(), day))
 
 
-def set_weather(day: str, temp: float, rain: float, snow: float) -> None:
+def set_weather(day: str, temp: float, rain: float, snow: float, hours: list | None = None) -> None:
+    """The day's mean, rain and snow, and its hours' temperatures (None where one is missing)."""
+    kept = json.dumps([None if h is None else round(h, 2) for h in hours]) if hours else None
     with db.connect() as con:
-        con.execute("UPDATE car_days SET temp=?, rain=?, snow=?, updated_at=? WHERE day=?",
-                    (round(temp, 2), round(rain, 2), round(snow, 2), db.utcnow(), day))
+        con.execute("UPDATE car_days SET temp=?, rain=?, snow=?, temp_hours=COALESCE(?, temp_hours), updated_at=? WHERE day=?",
+                    (round(temp, 2), round(rain, 2), round(snow, 2), kept, db.utcnow(), day))
 
 
 def spot_of(day: str) -> list | None:
@@ -120,6 +127,7 @@ def set_tariff(day: str, name: str, hours: list) -> None:
 
 def _day(r) -> dict:
     return {"day": r["day"], "temp": r["temp"], "rain": r["rain"], "snow": r["snow"],
+            "tempHours": json.loads(r["temp_hours"]) if r["temp_hours"] else None,
             "petrolSum": r["petrol_sum"], "petrolN": r["petrol_n"], "petrolLow": r["petrol_low"],
             "petrolHigh": r["petrol_high"], "dieselSum": r["diesel_sum"], "dieselN": r["diesel_n"],
             "dieselLow": r["diesel_low"], "dieselHigh": r["diesel_high"], "area": r["area"],
