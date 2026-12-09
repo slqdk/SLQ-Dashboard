@@ -1,8 +1,8 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../core/api'
-import { cap, fullDate, kr, localDate, monthName, one, shortDay, whole } from '../core/format'
+import { cap, dayKey, fullDate, kr, localDate, monthName, one, shortDay, whole } from '../core/format'
 import { usePoll } from '../core/usePoll'
-import type { Car, CarDay, CarLog, CarMonth, CarProfile, EvCatalogue, FuelType } from '../core/types'
+import type { Car, CarDay, CarLog, CarMonth, CarProfile, CarSource, EvCatalogue, FuelType } from '../core/types'
 import { useWidth } from '../core/useWidth'
 import { Dialog, SectionHead } from './common'
 
@@ -65,6 +65,47 @@ export function linesFor(g: Group, arrival: boolean): Line[] {
     ...(g.evOn ? [line(g.ev, 'ev', g.evName), ...(arrival ? [line(g.evArrival, 'ev', g.evName, true)] : [])] : []),
     ...(g.fuelOn ? [line(g.fuel, 'fuel', g.fuelName)] : []),
   ]
+}
+
+/** What the driving cost so far in each of the group's lines, at its km a year, over the days
+ *  all of them have a price: a car without a price on a day would otherwise be compared on
+ *  fewer days than the others. */
+export function costSoFar(days: CarDay[], g: Group, lines: Line[]): { count: number; totals: Partial<Record<Car, number>> } {
+  const common = days.filter((d) => lines.every((l) => d[l.car] != null))
+  const totals: Partial<Record<Car, number>> = {}
+  for (const l of lines) totals[l.car] = common.reduce((sum, d) => sum + (d[l.car] as number) * g.km / 365 / 100, 0)
+  return { count: common.length, totals }
+}
+
+/** The months of the log, oldest first, as YYYY-MM. */
+export function monthsOf(days: CarDay[]): string[] {
+  return [...new Set(days.map((d) => d.day.slice(0, 7)))].sort()
+}
+
+/** The first and last day of a month (YYYY-MM). */
+export function monthSpan(month: string): [string, string] {
+  const [y, m] = month.split('-').map(Number)
+  return [`${month}-01`, dayKey(new Date(y, m, 0))]
+}
+
+/** Every day from `first` to `last`: the chart's axis, so a month has its whole width also
+ *  before its last day has come. */
+export function periodDays(first: string, last: string): string[] {
+  const out: string[] = []
+  const end = localDate(last)
+  for (let d = localDate(first); d <= end; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)) out.push(dayKey(d))
+  return out
+}
+
+const monthTitle = (month: string) => {
+  const date = localDate(`${month}-01`)
+  return `${cap(monthName(date))} ${date.getFullYear()}`
+}
+
+/** What of the half year back is still missing, and why, for the top of the page; the tariff
+ *  not chosen yet has a note of its own there. */
+export function stillMissing(sources: CarSource[], tariff: string): CarSource[] {
+  return sources.filter((s) => s.part && !s.ok && (s.part !== 'tariff' || !!tariff))
 }
 
 /** What the electric car saves on the fuel car: less than nothing when it costs more. */
@@ -166,22 +207,28 @@ const RIGHT = 24              // room for the last day's date; the names and fig
 const TOP = 14
 const BOTTOM = 24
 
-/** kr per 100 km, day by day, for one group: one line per car, from zero, on the axis both
- *  groups share, so their charts can be set side by side. */
-function CostChart({ days, lines, top, title }: { days: CarDay[]; lines: Line[]; top: number; title: string }) {
+/** kr per 100 km, day by day, for one group over a period (a month, or the whole log): one line
+ *  per car, from zero, on the axis both groups share in every period, so their charts can be set
+ *  side by side and the months compared. */
+function CostChart({ days, period, lines, top, title, label }: {
+  days: CarDay[]; period: [string, string]; lines: Line[]; top: number; title: string; label: string
+}) {
   const { ref, width } = useWidth(560)
   const [hover, setHover] = useState<number | null>(null)
-  const first = localDate(days[0].day).getTime()
-  const span = Math.max(1, Math.round((localDate(days[days.length - 1].day).getTime() - first) / DAY_MS))
+  useEffect(() => setHover(null), [period[0], period[1]])
+  const dates = periodDays(period[0], period[1])
+  const first = localDate(period[0]).getTime()
+  const span = dates.length - 1
   const plot = Math.max(120, width - LEFT - RIGHT)
   const at = (day: string) => Math.round((localDate(day).getTime() - first) / DAY_MS)
-  const x = (position: number) => LEFT + (days.length === 1 ? plot / 2 : (position / span) * plot)
+  const x = (position: number) => LEFT + (span ? (position / span) * plot : plot / 2)
   const step = top > 150 ? 50 : top > 60 ? 20 : 10
   const ticks = Array.from({ length: Math.floor(top / step) + 1 }, (_, i) => i * step)
   const y = (v: number) => TOP + (1 - v / top) * (HEIGHT - TOP - BOTTOM)
-  const day = days[hover ?? days.length - 1]
-  const labelEvery = Math.max(1, Math.ceil(days.length / Math.max(2, Math.floor(plot / 90))))
-  const halfDay = days.length > 1 ? plot / span / 2 : 0
+  const day = days[Math.min(hover ?? days.length - 1, days.length - 1)]
+  const labelEvery = Math.max(1, Math.ceil(dates.length / Math.max(2, Math.floor(plot / 90))))
+  const lastLabelled = (i: number) => i === span && span % labelEvery >= labelEvery / 2
+  const halfDay = span ? plot / span / 2 : 0
   const afterwards = fetchedAfterwards(days)
 
   const move = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -200,7 +247,7 @@ function CostChart({ days, lines, top, title }: { days: CarDay[]; lines: Line[];
         {lines.map((l) => <li key={l.car}><LineKey colour={l.colour} arrival={l.arrival} />{l.name}</li>)}
       </ul>
       <svg width={width} height={HEIGHT} role="img" onPointerMove={move} onPointerLeave={() => setHover(null)}
-        aria-label={`${title}: pris pr. 100 km dag for dag siden ${fullDate(localDate(days[0].day))}.`
+        aria-label={`${title}: pris pr. 100 km dag for dag ${label}.`
           + afterwards.map(([first, last]) => ` Hentet bagud fra ${fullDate(localDate(first))} til ${fullDate(localDate(last))}.`).join('')
           + ' Tallene står i tabellerne herunder.'}>
         {afterwards.map(([first, last]) => {
@@ -220,9 +267,9 @@ function CostChart({ days, lines, top, title }: { days: CarDay[]; lines: Line[];
           </g>
         ))}
         <text x={LEFT - 6} y={TOP - 2} textAnchor="end" className="cars-tick">kr</text>
-        {days.map((d, i) => (i % labelEvery === 0 || i === days.length - 1) && (
-          <text key={d.day} x={x(at(d.day))} y={HEIGHT - 6} textAnchor="middle" className="cars-tick">
-            {shortDay(localDate(d.day)).replace(/^\S+\s/, '')}
+        {dates.map((d, i) => (i % labelEvery === 0 || lastLabelled(i)) && (
+          <text key={d} x={x(i)} y={HEIGHT - 6} textAnchor="middle" className="cars-tick">
+            {shortDay(localDate(d)).replace(/^\S+\s/, '')}
           </text>
         ))}
         {hover != null && <line x1={x(at(day.day))} x2={x(at(day.day))} y1={TOP} y2={HEIGHT - BOTTOM} className="cars-cursor" />}
@@ -386,11 +433,17 @@ function Totals({ log, groups, arrival }: { log: CarLog; groups: Group[]; arriva
             </tr>
           </thead>
           <tbody>
-            <tr>
-              <th scope="row">Indtil nu</th>
-              {linesFor(g, arrival).map((l) => <td key={l.car}>{money(log.totals[l.car])}</td>)}
-              {compared(g) && <td className="cars-saved">{money(savedSoFar(log.days, g))}</td>}
-            </tr>
+            {(() => {
+              const lines = linesFor(g, arrival)
+              const { count, totals } = costSoFar(log.days, g, lines)
+              return (
+                <tr>
+                  <th scope="row">Indtil nu, {dayCount(count)} med alle priser</th>
+                  {lines.map((l) => <td key={l.car}>{money(count ? totals[l.car] : null)}</td>)}
+                  {compared(g) && <td className="cars-saved">{money(savedSoFar(log.days, g))}</td>}
+                </tr>
+              )
+            })()}
             {log.months.map((m) => (
               <tr key={m.month}>
                 <th scope="row">{cap(monthName(localDate(`${m.month}-01`)))}, en hel måned ({monthDays(m)})</th>
@@ -402,7 +455,8 @@ function Totals({ log, groups, arrival }: { log: CarLog; groups: Group[]; arriva
         </table>
       )} />
       <p className="note">
-        Hver gruppe ved sine km om året, faste udgifter med. En hel måned er månedens gennemsnit pr. 100 km.
+        Hver gruppe ved sine km om året, faste udgifter med. Indtil nu tæller de dage, hvor alle gruppens biler har en pris,
+        så de sammenlignes på de samme dage. En hel måned er månedens gennemsnit pr. 100 km.
         Elbilen sparer er brændstofbilens pris minus elbilens, over de dage begge har en pris: et minus betyder, at elbilen koster mere.
       </p>
     </section>
@@ -739,8 +793,10 @@ function HowItIsCounted({ log, catalogue }: { log: CarLog; catalogue: EvCatalogu
             Open-Meteos arkiv, spotprisen fra Energi Data Service og tarifferne fra de samme tal som ellers. OK&apos;s pumpepriser
             findes kun for i dag, så benzin og diesel er dér EU-Kommissionens ugepris for Danmark fra
             {' '}<a href={OIL_BULLETIN} target="_blank" rel="noopener noreferrer">Weekly Oil Bulletin</a>: prisen om mandagen i
-            hver uge, et landsgennemsnit med alle afgifter, regnet om fra euro med bulletinens kurs. Det er ikke OK&apos;s egen
-            pris, og den følger ikke dagene inden for ugen. © Den Europæiske Union, CC BY 4.0.
+            hver uge, et landsgennemsnit med alle afgifter, regnet om fra euro med bulletinens kurs. Mellem to mandage går prisen i
+            lige linje fra den ene til den næste, og dagene efter den nyeste bulletin venter på den næste. Det er ikke OK&apos;s
+            egen pris: under kilderne herunder står, hvordan de to passede sammen den første mandag, begge har en pris.
+            © Den Europæiske Union, CC BY 4.0.
           </li>
         )}
         <li>
@@ -775,6 +831,7 @@ export function Cars({ onAuthLost }: { onAuthLost: () => void }) {
   const [catalogue, setCatalogue] = useState<EvCatalogue | null>(null)
   const [editing, setEditing] = useState(false)
   const [notice, setNotice] = useState('')
+  const [period, setPeriod] = useState<string | null>(null)      // a month, 'all', or null for the newest month
   useEffect(() => { if (data) setLog(data) }, [data])
   useEffect(() => {
     if (!notice) return undefined
@@ -798,6 +855,14 @@ export function Cars({ onAuthLost }: { onAuthLost: () => void }) {
     + (log.since ? ` siden ${fullDate(localDate(log.since))}.` : '.')
     + (log.since && log.loggedSince && log.since < log.loggedSince
       ? ` Logget fra ${fullDate(localDate(log.loggedSince))}, dagene før er hentet bagud.` : '')
+  // The chart's period: a month at a time, the newest at first, or the whole log.
+  const months = monthsOf(log.days)
+  const shown = period === 'all' ? 'all' : period && months.includes(period) ? period : months[months.length - 1]
+  const at = months.indexOf(shown)
+  const chartDays = shown === 'all' ? log.days : log.days.filter((d) => d.day.startsWith(shown))
+  const span: [string, string] = shown === 'all' || !shown ? [log.days[0]?.day, log.days[log.days.length - 1]?.day] : monthSpan(shown)
+  const spanText = shown === 'all' ? `siden ${log.since ? fullDate(localDate(log.since)) : ''}` : `i ${shown ? monthTitle(shown).toLowerCase() : ''}`
+  const missing = stillMissing(log.sources, log.tariff)
 
   return (
     <main className="page cars-page">
@@ -807,6 +872,12 @@ export function Cars({ onAuthLost }: { onAuthLost: () => void }) {
       </SectionHead>
       {error && <p className="problem">{error}</p>}
       {!log.tariff && <p className="note">Strømprisen mangler netselskabets tarif. Den vælges under Admin → Opsætning → Bilregnskab.</p>}
+      {!!missing.length && (
+        <p className="note cars-missing">
+          Det sidste halve år er ikke hentet helt endnu. {missing.map((s) => `${cap(s.name.replace(/^Hentet bagud: /, ''))}: ${s.text}.`).join(' ')}
+          {missing.some((s) => s.part === 'spot') && ' Indtil da har elbilerne ingen pris de dage.'}
+        </p>
+      )}
       {!groups.length && <p className="empty">Ingen biler er med på siden. Vælg dem under Ret bilerne.</p>}
       {newest && groups.length ? (
         <>
@@ -814,6 +885,16 @@ export function Cars({ onAuthLost }: { onAuthLost: () => void }) {
           <section className="cars-panel">
             <div className="cars-head">
               <h2>Pr. 100 km, dag for dag</h2>
+              <div className="cars-period">
+                <button type="button" aria-label="Forrige måned" disabled={shown === 'all' || at <= 0}
+                  onClick={() => setPeriod(months[at - 1])}>‹</button>
+                <select aria-label="Periode" value={shown} onChange={(e) => setPeriod(e.target.value)}>
+                  {[...months].reverse().map((m) => <option key={m} value={m}>{monthTitle(m)}</option>)}
+                  <option value="all">Hele perioden</option>
+                </select>
+                <button type="button" aria-label="Næste måned" disabled={shown === 'all' || at >= months.length - 1}
+                  onClick={() => setPeriod(months[at + 1])}>›</button>
+              </div>
               <label className="check cars-toggle">
                 <input type="checkbox" checked={arrival} onChange={(e) => showArrival(e.target.checked)} />
                 Vis også opladning ved hjemkomst kl. 17
@@ -823,7 +904,7 @@ export function Cars({ onAuthLost }: { onAuthLost: () => void }) {
               {groups.map((g) => (
                 <section key={g.n} className="cars-group" aria-label={g.title}>
                   <h3>{g.title}</h3>
-                  <CostChart days={log.days} lines={linesFor(g, arrival)} top={top} title={g.title} />
+                  <CostChart days={chartDays} period={span} lines={linesFor(g, arrival)} top={top} title={g.title} label={spanText} />
                 </section>
               ))}
             </div>

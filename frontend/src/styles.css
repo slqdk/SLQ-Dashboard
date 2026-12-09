@@ -752,6 +752,10 @@ details ol { list-style: decimal; padding-left: 18px; margin: 6px 0; }
 .cars-back-label { fill: var(--mute); font: 500 12px var(--text); }
 .cars-days tbody tr.cars-split th { padding: 14px 0 6px; color: var(--mute); font-size: 14px; font-weight: 600; white-space: normal; }
 .cars-more { margin-top: 10px; }
+/* The chart's period, a month at a time: back, the month, forward. */
+.cars-period { display: flex; align-items: center; gap: 6px; }
+.cars-period button { min-width: 38px; font-size: 18px; line-height: 1; }
+.cars-period select { min-width: 11em; }
 .cars-form { display: grid; gap: 16px; }
 .cars-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; align-items: start; }
 .cars-km { grid-column: 1 / -1; }

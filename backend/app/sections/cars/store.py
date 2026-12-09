@@ -165,6 +165,11 @@ def _noted(filled: str | None, figure: str) -> str:
     return json.dumps(said if figure in said else [*said, figure])
 
 
+def _unnoted(filled: str | None, figure: str) -> str | None:
+    said = [f for f in (json.loads(filled) if filled else []) if f != figure]
+    return json.dumps(said) if said else None
+
+
 def fill_weather(found: dict[str, tuple]) -> int:
     """{day: (mean °C, rain, snow, the 24 hours)} into the days without their hours. A day
     that has its mean keeps it; the hours are what was missing."""
@@ -202,11 +207,44 @@ def fill_spot(found: dict[str, list], area: str) -> int:
     return written
 
 
-def fill_fuel(found: dict[str, tuple]) -> int:
-    """{day: (petrol, diesel, the bulletin's Monday)} into the days no pump price was seen on."""
-    written = 0
+def _set_fuel(con, day: str, name: str, price: float | None) -> None:
+    if price is None:
+        con.execute(f"UPDATE car_days SET {name}_sum=0, {name}_n=0, {name}_low=NULL, {name}_high=NULL WHERE day=?", (day,))
+    else:
+        con.execute(f"UPDATE car_days SET {name}_sum=?, {name}_n=1, {name}_low=?, {name}_high=? WHERE day=?",
+                    (price, price, price, day))
+
+
+def fill_fuel(found: dict[str, tuple], start: str, end: str) -> tuple[int, int]:
+    """{day: (petrol, diesel, the bulletin's Monday)} into the days from `start` to `end` that no
+    pump price was seen on. A price from the bulletin is the backfill's own (`fuel_week`): a newer
+    reading replaces it, and takes it back from a day it no longer reaches. A price seen at the
+    pumps is never touched. Returns (days written, days taken back)."""
+    written = taken_back = 0
     with db.connect() as con:
+        own = {r["day"]: r for r in con.execute(
+            "SELECT day, petrol_sum, petrol_n, diesel_sum, diesel_n, fuel_week, filled FROM car_days"
+            " WHERE fuel_week IS NOT NULL AND day BETWEEN ? AND ?", (start, end)).fetchall()}
+        for day in sorted(own.keys() - found.keys()):
+            for name in ("petrol", "diesel"):
+                _set_fuel(con, day, name, None)
+            con.execute("UPDATE car_days SET fuel_week=NULL, filled=?, updated_at=? WHERE day=?",
+                        (_unnoted(own[day]["filled"], "fuel"), db.utcnow(), day))
+            taken_back += 1
         for day, (petrol, diesel, monday) in sorted(found.items()):
+            if day in own:
+                r = own[day]
+                held = tuple(r[f"{n}_sum"] if r[f"{n}_n"] else None for n in ("petrol", "diesel"))
+                if held == (petrol, diesel) and r["fuel_week"] == monday:
+                    continue
+                for name, price in (("petrol", petrol), ("diesel", diesel)):
+                    _set_fuel(con, day, name, price)
+                some = petrol is not None or diesel is not None
+                con.execute("UPDATE car_days SET fuel_week=?, filled=?, updated_at=? WHERE day=?",
+                            (monday if some else None, _noted(r["filled"], "fuel") if some else _unnoted(r["filled"], "fuel"),
+                             db.utcnow(), day))
+                written += 1
+                continue
             if petrol is None and diesel is None:
                 continue
             _made(con, day)
@@ -215,22 +253,24 @@ def fill_fuel(found: dict[str, tuple]) -> int:
             for name, price in (("petrol", petrol), ("diesel", diesel)):
                 if price is None or r[f"{name}_n"]:
                     continue
-                con.execute(f"UPDATE car_days SET {name}_sum=?, {name}_n=1, {name}_low=?, {name}_high=? WHERE day=?",
-                            (price, price, price, day))
+                _set_fuel(con, day, name, price)
                 wrote = True
             if wrote:
                 con.execute("UPDATE car_days SET fuel_week=?, filled=?, updated_at=? WHERE day=?",
                             (monday, _noted(r["filled"], "fuel"), db.utcnow(), day))
                 written += 1
-    return written
+    return written, taken_back
 
 
-def with_fuel(start: str, end: str) -> set[str]:
-    """The days from `start` to `end` with a pump price, seen or fetched afterwards."""
+def logged_fuel(days: list[str]) -> dict[str, tuple[float | None, float | None]]:
+    """{day: (petrol, diesel)} for those of `days` with prices seen at the pumps, OK's own."""
+    if not days:
+        return {}
     with db.connect() as con:
-        rows = con.execute("SELECT day FROM car_days WHERE (petrol_n > 0 OR diesel_n > 0) AND day BETWEEN ? AND ?",
-                           (start, end)).fetchall()
-    return {r["day"] for r in rows}
+        rows = con.execute(f"SELECT day, petrol_sum, petrol_n, diesel_sum, diesel_n FROM car_days WHERE fuel_week IS NULL"
+                           f" AND (petrol_n > 0 OR diesel_n > 0) AND day IN ({','.join('?' * len(days))})", days).fetchall()
+    return {r["day"]: (r["petrol_sum"] / r["petrol_n"] if r["petrol_n"] else None,
+                       r["diesel_sum"] / r["diesel_n"] if r["diesel_n"] else None) for r in rows}
 
 
 def without_tariff(start: str, end: str) -> list[str]:

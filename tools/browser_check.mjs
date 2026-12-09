@@ -356,8 +356,25 @@ check(await page.locator('.cars-how a[href="https://github.com/KilowattApp/open-
 // The half year before the log began, fetched once when the app first ran.
 const backText = await page.textContent('.section-head')
 check(/dag for dag siden .+ Logget fra .+, dagene før er hentet bagud\./.test(backText), `the page says the days before the log were fetched afterwards: ${backText}`)
-check(await page.locator('.cars-chart svg .cars-back').count() === 2 && await page.locator('.cars-chart svg .cars-back-label:text-is("Hentet bagud")').count() === 2,
-  'each chart has the days fetched afterwards behind a band named so')
+// The chart goes a month at a time, the newest first; back month by month, or the whole log.
+const period = '.cars-period select'
+const firstLabel = async () => (await page.locator('.cars-chart').first().locator('svg text.cars-tick').allTextContents()).find((s) => /\d+\. \w/.test(s))
+const newestMonth = await page.inputValue(period)
+check(/^\d{4}-\d{2}$/.test(newestMonth) && await page.locator('.cars-period button[aria-label="Næste måned"]').isDisabled()
+  && await firstLabel() === '1. ' + ['jan', 'feb', 'mar', 'apr', 'maj', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'][Number(newestMonth.slice(5)) - 1],
+  `the chart shows the newest month, ${newestMonth}, from its first day`)
+await page.click('.cars-period button[aria-label="Forrige måned"]')
+const before = await page.inputValue(period)
+check(before < newestMonth && await page.locator('.cars-chart svg .cars-back').count() === 2
+  && await page.locator('.cars-chart svg .cars-back-label:text-is("Hentet bagud")').count() === 2,
+  `"Forrige måned" goes back to ${before}, where each chart has the days fetched afterwards behind a band named so`)
+await page.selectOption(period, 'all')
+check(await firstLabel() === '9. jun' || /^\d+\. \w+$/.test(await firstLabel()), `"Hele perioden" shows the whole log, from ${await firstLabel()}`)
+check(await page.locator('.cars-period button[aria-label="Forrige måned"]').isDisabled(), 'and the month buttons rest while it does')
+await page.selectOption(period, newestMonth)
+check(!(await page.locator('.cars-missing').count()), 'with the half year all fetched, the page has no note of what is missing')
+check(/^Indtil nu, \d+ dage med alle priser$/.test(await page.locator('.cars-table:not(.cars-days) tbody th').first().textContent()),
+  '"Indtil nu" counts the days where all the group\'s cars have a price')
 const splits = await page.locator('.cars-days tr.cars-split').allTextContents()
 check(splits.length === 2 && splits.every((s) => s.includes("er EU's ugepris, ikke OK's")) && await page.locator('.cars-days').first().locator('tbody tr').count() === 32,
   `the day tables show the newest 31 days, with a heading where those fetched afterwards begin: ${splits[0]}`)

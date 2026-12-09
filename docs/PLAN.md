@@ -23,6 +23,7 @@ Last updated 2026-12-09. Read this before changing anything.
 | Bilregnskab, 2026-12-08, 22:24 | A "Med på siden" switch "ved hver bil", and the cars in a popup, "så den ikke kommer til at ligge langt nede når der kommer mere data" |
 | Bilregnskab, 2026-12-09 | Søren sent iNPUT's article on Recurrent's winter study ("Så mange kilometer koster vinterkulden din elbil", 7 December 2026); the electric cars' cold follows it from 0.15.1 |
 | Bilregnskab, 2026-12-09, 15:00 | The temperature for the cold is the mean from 6 to 18, not over the whole day and night: "Er det et gennemsnit af temperatur imellem 6 og 18?" ... "Yes. Gør det". And "Kan vi på nogen måde skaffe de data fra tidligere måneder? Et halvt år tilbage", the temperature and the prices: fetched once from 0.16.0, the days marked, the fuel from the EU's Weekly Oil Bulletin as OK keeps no history |
+| Bilregnskab, 2026-12-09, 15:50 | On 0.16.0's first run the electric cars had no price for the half year ("Betyder det ikke at det ikke kunne hentes?"), and "så skal man kunne gå baglæns pr måned i grafen (perioden)": the chart a month at a time from 0.16.1 |
 | Target | Desktop PCs. Phones only have to work |
 | Platform | A new system of its own, in its own Proxmox container |
 | FamilyLog | The new system reads FamilyLog through an API. It can search, never post |
@@ -321,7 +322,8 @@ corrected car corrects the whole log. Each person has their own cars.
   time, in a thread of its own: Open-Meteo's archive for the hours' temperature, up to the week
   the daily job still reaches; Energi Data Service's DayAheadPrices for the whole half year in one
   question (about 17,700 quarters), made into Danish hours as the daily ones are, a 429's wait
-  kept over a restart; and the charges from the chosen tariff's rows, which the daily question
+  kept over a restart and shared with DK live's question for the same prices (`energy.block`),
+  as either asking during the other's wait may prolong it; and the charges from the chosen tariff's rows, which the daily question
   already brings 400 days back, so no question of their own: the days without charges get them
   every turn, and at once when the daily job has the rows of a tariff Admin just chose. Only
   what is missing is written, so a day logged as it happened keeps its figures (a logged day
@@ -332,15 +334,27 @@ corrected car corrects the whole log. Each person has their own cars.
   not licensed for reuse. So they are the European Commission's Weekly Oil Bulletin for Denmark,
   the price in force on each week's Monday, a national average with all taxes, from its price
   history since 2005 (one xlsx of about 4.5 MB, read with the standard library): euro per 1000
-  litres and the krone's rate beside them, turned into kr per litre. A day has its week's price;
-  a week the bulletin skipped (Christmas, Easter) the week before's; days it has not reached yet
-  wait for the next bulletin, a few weeks at most, unless the log has OK's price for them. It is
-  not OK's price and does not follow the days within a week, and the page says so: © EU, CC BY
-  4.0, credited with the bulletin's address. Each row says what came afterwards (migration 3:
-  `backfilled` for a row made then, `filled` naming its figures, `fuel_week` the bulletin's
-  Monday). The page names the stretch "Hentet bagud" behind a band in the charts and above it in
-  the day tables, which show the newest 31 days until all are asked for; the months count their
-  days logged and fetched; each part's status is among the sources.
+  litres and the krone's rate beside them, turned into kr per litre. Between two Mondays the price
+  goes in a straight line, also across a week the bulletin skipped (Christmas, Easter), and days
+  after the newest bulletin wait for the next one (asked again Friday morning, a few times at
+  most) unless the log has OK's price for them. In 0.16.0 a day had its week's Monday price, which
+  gave 1 to 6 December 2026 the price of 30 November, before the duty cut of 1 December (L 104:
+  2 kr per litre including VAT, to the end of 2027); 0.16.1 reads the bulletin again and takes those
+  back until the next bulletin. A bulletin price is the backfill's own, so a newer reading may
+  replace it; a price seen at the pumps is never touched. It is not OK's price, and the page says
+  so: © EU, CC BY 4.0, credited with the bulletin's address, and the fuel status says how the EU's
+  price and OK's compared on the first Monday both have. Each row says what came afterwards
+  (migration 3: `backfilled` for a row made then, `filled` naming its figures, `fuel_week` the
+  Monday before). The page names the stretch "Hentet bagud" behind a band in the charts and above
+  it in the day tables, which show the newest 31 days until all are asked for; the months count
+  their days logged and fetched; each part's status is among the sources, and a part not in yet
+  is named at the top of the page with when it is tried again ("prøver igen kl. 16:42").
+- **The chart by month (0.16.1).** The chart shows a month at a time, the newest first, with
+  ‹ and › to go back and forth and "Hele perioden" for the whole log; the axis is the whole month
+  also before it is over, and the same in every month, so months can be compared. "Indtil nu"
+  counts only the days where all of a group's cars have a price, so the cars are compared on the
+  same days (in 0.16.0 an electric car without spot prices was summed over 3 days and the fuel
+  car over 183).
 
 The page shows, per group, today's cost per 100 km in each car, each electric car's range on a
 charge and what the electric car saves; a chart day by day; what the logged days cost at the
@@ -382,6 +396,18 @@ electric car saves.
   broadcast's code was read in both.
 - The Madplan against a real FamilyLog: FamilyLog's own tests on the branch, and a stand-in.
 - Bilregnskab's job against the real sources: OK's API, DatahubPricelist and Open-Meteo answered as the stand-ins do when it was built, but the job itself ran only against those. Which grid company the home has is Søren's to choose in Admin.
+- Why 0.16.0's first run on CT 109 gave the half year no spot prices was not seen from here. The
+  likely reason is a 429: Energi Data Service's guide says "1 request per Update Frequency", one a
+  day for DayAheadPrices, which DK live had used. The page now says what is missing and when it is
+  tried again. The tariffs were not the cause: the rows the daily question keeps cover all 182 days
+  for every grid company tried (Cerius, Dinel, Konstant, N1, Radius, TREFOR, Vores Elnet).
+- The bulletin against the pumps: Denmark's bulletin price rose from April 2026 as Danmarks
+  Statistik's consumer price index for fuel did (PRIS01: diesel 143 and petrol 130 in October 2026,
+  2025 = about 100); anchored on 2025, diesel matches and petrol runs a few per cent above. On
+  9 December the national average at the pumps was 13.51 kr for 95 and 14.53 for diesel
+  (fuel-prices.eu, live), as OK's 13.49 and 14.49, against the bulletin's 17.37 and 17.20 on
+  30 November: the duty cut explains 2 kr of that, falling prices the rest, if the bulletin's
+  level holds; the fuel status shows the two side by side once a bulletin Monday has OK's price.
 - The half year back ran against stand-ins. Its readers ran on the real answers on 2026-12-09:
   Open-Meteo's archive (176 whole days, no hour missing), DayAheadPrices (17,668 quarters in one
   answer, all 182 days whole, the clocks going back included) and the bulletin's real file (all

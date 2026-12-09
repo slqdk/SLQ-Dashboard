@@ -72,11 +72,13 @@ Proxmox LXC. **Read `docs/PLAN.md` first: decisions, what is built, what is open
   those in hand run out and keeps them over a restart; a 429's wait is kept. Bilregnskab takes
   its spot prices from there, and asks for the chosen grid tariff once a day and the list of
   tariffs once a week, both kept over a restart. Its half year back asks DayAheadPrices once, for
-  the whole of it, and keeps a 429's wait over a restart.
+  the whole of it, and keeps a 429's wait over a restart; a 429 to either holds both (`energy.block`).
 - **Bilregnskab logs raw figures.** A day keeps the prices and the temperature; the costs are
   worked out with each person's own cars when asked for. Nothing in the log is deleted. The half
   year before the log began is fetched once into what is missing only, and each day says what came
-  that way (`backfilled`, `filled`, `fuel_week`); the page marks it.
+  that way (`backfilled`, `filled`, `fuel_week`); the page marks it. A fuel price from the bulletin
+  is the backfill's own: a newer reading may replace it or take it back. A figure seen as it
+  happened is never touched.
 - **Open EV Data is credited.** Its licence, `cars/EVS_LICENSE.txt`, stays beside `evs.json`, and
   the page that offers the list names it with its address. EV Database's data are not used: its
   terms forbid automated collection.

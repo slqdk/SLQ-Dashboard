@@ -679,14 +679,17 @@ def test_a_file_that_is_not_the_bulletins_is_said_to_be_so(data):
         backfill.weekly_fuel(data)
 
 
-def test_each_day_has_its_weeks_price_and_a_week_without_a_bulletin_the_week_befores():
+def test_between_two_mondays_the_fuel_price_goes_in_a_straight_line():
     from app.sections.cars import backfill
     days = backfill.fuel_days(backfill.weekly_fuel(_workbook(WEEKS)), "2026-11-08", "2026-12-08")
-    assert "2026-11-08" not in days                                     # its week is not in the file
-    assert days["2026-11-09"] == (17.87, None, "2026-11-09") and days["2026-11-15"][2] == "2026-11-09"
-    assert days["2026-11-18"] == (17.87, None, "2026-11-09")             # the week of 16 November had none
-    assert days["2026-12-06"] == (17.37, 17.2, "2026-11-30")
-    assert "2026-12-07" not in days                                     # not published yet: no price, no guess
+    assert "2026-11-08" not in days                                     # before the first Monday in the file
+    assert days["2026-11-09"] == (17.87, None, "2026-11-09")
+    assert days["2026-11-16"] == (pytest.approx(17.77), None, "2026-11-09")     # halfway across the week without one
+    assert days["2026-11-26"] == (pytest.approx(17.541), pytest.approx(17.371), "2026-11-23")
+    assert days["2026-11-30"] == (17.37, 17.2, "2026-11-30")
+    assert "2026-12-01" not in days and "2026-12-07" not in days       # after the newest bulletin: the next one's
+    apart = {"2026-11-02": (17.0, 16.0), "2026-11-23": (18.0, 17.0)}    # two bulletins missing: no line across
+    assert backfill.fuel_days(apart, "2026-11-03", "2026-11-22") == {}
 
 
 class _File:
@@ -787,22 +790,49 @@ def test_a_day_logged_as_it_happened_keeps_its_figures(history):
     assert kept["filled"] == ["temp"] and kept["tempHours"]             # only its hours were missing
 
 
-def test_a_429_from_energi_data_service_is_waited_out_even_over_a_restart(history):
+def test_a_429_holds_the_half_year_and_dk_live_alike_even_over_a_restart(history):
     from app.sections.cars import backfill, sources, store
+    from app.sections.dklive import energy
     history["answers"]["busy"] = True
     backfill.job()
-    assert _named(backfill.status())["Hentet bagud: spotpriser"]["text"] == "HTTP 429, prøver igen om 21 min"
+    said = _named(backfill.status())["Hentet bagud: spotpriser"]
+    assert said["part"] == "spot" and said["ok"] is False
+    assert said["text"].startswith("Energi Data Service har bedt om en pause (HTTP 429), prøver igen kl. ")
+    assert energy.blocked_until() > (time.time() + 20 * 60) * 1000      # DK live's question waits as well
     history["answers"]["busy"] = False
     history["asked"].clear()
-    sources.reset()                                                     # a restart
+    energy.reset()                                                      # a restart
+    sources.reset()
     backfill.job()
+    assert history["asked"] == [] and energy.blocked_until() > time.time() * 1000
+    energy.price_job()                                                  # DK live, right after the restart
     assert history["asked"] == []
     held = store.state("backfill")
     held["parts"]["spot"]["next"] = 0                                   # the wait is over
     store.keep("backfill", held)
+    energy.reset()
     backfill.job()
     assert [name for name, _ in history["asked"]] == ["spot"]
     assert _named(backfill.status())["Hentet bagud: spotpriser"]["ok"] is True
+
+
+def test_the_half_year_waits_while_dk_live_is_told_to(history):
+    from app.sections.cars import backfill
+    from app.sections.dklive import energy
+    energy.block(int((time.time() + 600) * 1000))
+    backfill.job()
+    assert "spot" not in [name for name, _ in history["asked"]]
+    assert "prøver igen kl. " in _named(backfill.status())["Hentet bagud: spotpriser"]["text"]
+
+
+def test_a_time_to_try_again_is_said_in_danish_time():
+    from app.core import settings
+    from app.sections.cars import backfill
+    now = datetime.now(settings.tz())
+    assert backfill._at(now.replace(hour=16, minute=42).timestamp()) == "kl. 16:42"
+    assert backfill._at((now + timedelta(days=1)).replace(hour=7, minute=10).timestamp()) == "i morgen kl. 07:10"
+    friday = datetime.fromtimestamp(backfill._next_bulletin(), settings.tz())
+    assert friday.weekday() == 4 and friday.hour == 8 and 0 < friday.timestamp() - time.time() <= 7 * 24 * 3600
 
 
 def test_a_part_that_fails_is_said_by_the_kind_of_error_and_tried_an_hour_later(history):
@@ -811,7 +841,7 @@ def test_a_part_that_fails_is_said_by_the_kind_of_error_and_tried_an_hour_later(
     history["answers"]["fail"] = {"archive"}
     backfill.job()
     assert sorted(name for name, _ in history["asked"]) == ["archive", "bulletin", "spot"]    # the others go on
-    assert _named(backfill.status())["Hentet bagud: temperatur"]["text"] == "ConnectError"
+    assert _named(backfill.status())["Hentet bagud: temperatur"]["text"].startswith("ConnectError, prøver igen kl. ")
     assert "secret" not in json.dumps(backfill.status()) and "secret" not in logs.tail()
     history["answers"]["fail"] = set()
     history["asked"].clear()
@@ -825,9 +855,9 @@ def test_the_last_days_wait_for_the_next_bulletin(history):
     history["answers"]["until"] = _shift(today, -20)                     # the newest bulletin is a few weeks old
     backfill.job()
     status = _named(backfill.status())["Hentet bagud: benzin og diesel"]
-    assert status["ok"] is True and "næste uges bulletin" in status["text"]
+    assert status["ok"] is True and "mere kommer med næste bulletin" in status["text"]
     held = store.state("backfill")["parts"]["fuel"]
-    assert held["done"] is False and held["next"] > time.time() + 6 * 24 * 3600
+    assert held["done"] is False and time.time() < held["next"] <= time.time() + 7 * 24 * 3600
     assert _row(_shift(today, -30))["fuelWeek"] and _row(_shift(today, -2))["petrolN"] == 0
 
 
@@ -894,8 +924,46 @@ def test_days_the_log_has_its_own_pump_prices_for_wait_for_no_bulletin(history):
     today = history["today"]
     newest = _mondays(_shift(today, -10), _shift(today, -10))[0]       # the bulletin has reached the week before last
     history["answers"]["until"] = newest
-    for n in range(1, (date.fromisoformat(today) - date.fromisoformat(newest)).days - 6):
-        _seed(_shift(newest, 6 + n))                                    # the days after it, logged with OK's prices
+    for n in range(1, (date.fromisoformat(today) - date.fromisoformat(newest)).days):
+        _seed(_shift(newest, n))                                        # the days after it, logged with OK's prices
     backfill.job()
     held = store.state("backfill")["parts"]["fuel"]
     assert held["done"] is True and "bulletin" not in held["text"]
+
+
+def test_fuel_prices_read_the_old_way_are_read_again_and_those_seen_at_the_pumps_kept(history):
+    from app.core import db
+    from app.sections.cars import backfill, store
+    today = history["today"]
+    newest = _mondays(_shift(today, -10), _shift(today, -10))[0]
+    history["answers"]["until"] = newest
+    backfill.job()
+    after = [_shift(newest, n) for n in (1, 2, 3)]                      # as 0.16.0 left them: the Monday's price all week
+    with db.connect() as con:
+        for day in after:
+            con.execute("UPDATE car_days SET petrol_sum=17.37, petrol_n=1, diesel_sum=17.2, diesel_n=1, fuel_week=?,"
+                        " filled='[\"spot\", \"fuel\"]' WHERE day=?", (newest, day))
+    held = store.state("backfill")
+    held["parts"]["fuel"] = {"done": True, "ok": True, "text": "read the old way", "at": 0}
+    store.keep("backfill", held)
+    seen = _seed(_shift(today, -1))
+    history["asked"].clear()
+    backfill.job()
+    assert [name for name, _ in history["asked"]] == ["bulletin"]
+    for day in after:                                                   # beyond the newest bulletin: taken back
+        row = _row(day)
+        assert (row["petrolN"], row["dieselN"], row["fuelWeek"], row["filled"]) == (0, 0, None, ["spot"])
+    assert _row(seen)["petrolSum"] == 13.49 and _row(seen)["fuelWeek"] is None
+    assert store.state("backfill")["parts"]["fuel"]["method"] == backfill.FUEL_METHOD
+
+
+def test_the_status_says_how_the_bulletin_and_ok_compared_on_a_monday_both_have(history):
+    from app.sections.cars import backfill
+    today = history["today"]
+    monday = _mondays(_shift(today, -10), _shift(today, -10))[0]
+    history["answers"]["until"] = monday
+    _seed(monday)                                                       # OK's own price that Monday
+    backfill.job()
+    text = _named(backfill.status())["Hentet bagud: benzin og diesel"]["text"]
+    assert (f"mandag {backfill._when(monday)} var EU's og OK's pris 14,00 og 13,49 kr/l for benzin,"
+            " 13,00 og 12,29 kr/l for diesel") in text

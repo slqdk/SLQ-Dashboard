@@ -424,7 +424,15 @@ export interface CarMonth extends Record<Car, number | null> {
   fuel2Month: number | null
 }
 
-export interface CarSource { name: string; ok: boolean; text: string; at: number; lastOk: number | null }
+export interface CarSource {
+  name: string
+  ok: boolean
+  text: string
+  at: number
+  lastOk: number | null
+  /** A part of the half year back: 'temp', 'spot', 'fuel' or 'tariff'. */
+  part?: string
+}
 
 export interface CarLog {
   profile: CarProfile

@@ -5,6 +5,8 @@ The service limits each dataset by how often it changes and answers 429 to what 
 often, and asking during the wait may prolong it. So the snapshot is fetched only while a
 layer shows it, and the prices, which come once a day, only when those in hand run out.
 They are kept over a restart, so that an update does not need the service to answer.
+A 429 holds every question for the day-ahead prices, Bilregnskab's half year back as well
+(`block`): asking during the wait may prolong it.
 """
 from __future__ import annotations
 
@@ -26,12 +28,25 @@ KEEP_HOURS = 72
 
 _cache: dict = {"updated": 0, "area": "", "now": None, "prices": []}
 _next_ask = 0
+_blocked_until = 0          # ms: the service said to wait (a 429), for every question for the prices
 
 
 def reset() -> None:
-    global _cache, _next_ask
+    global _cache, _next_ask, _blocked_until
     _cache = {"updated": 0, "area": "", "now": None, "prices": []}
     _next_ask = 0
+    _blocked_until = 0
+
+
+def block(until_ms: int) -> None:
+    """No question for the day-ahead prices before `until_ms`, from DK live or Bilregnskab."""
+    global _blocked_until, _next_ask
+    _blocked_until = max(_blocked_until, until_ms)
+    _next_ask = max(_next_ask, until_ms)
+
+
+def blocked_until() -> int:
+    return _blocked_until
 
 
 def pick(record: dict, *names: str):
@@ -109,6 +124,8 @@ def price_job() -> None:
         if _cache["prices"]:
             source.done("prices", f"{len(_cache['prices'])} priser for {area}, gemt fra før")
     held = _cache["prices"]
+    if now < _blocked_until:                # a 429's wait holds even right after a restart
+        return
     if not running_out(held, now) or (now < _next_ask and not moved):
         return
     _next_ask = now + AFTER_FAILURE_MIN * MINUTE_MS
@@ -120,7 +137,7 @@ def price_job() -> None:
         if exc.response.status_code != 429:
             raise
         wait = stated_wait(exc)
-        _next_ask = now + wait * MINUTE_MS
+        block(now + wait * MINUTE_MS)
         source.failed("prices", f"HTTP 429, prøver igen om {wait} min")
         return
     fresh = prices(day_ahead.get("records") or [])

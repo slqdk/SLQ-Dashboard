@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import type { CarDay, CarMonth, CarProfile } from '../core/types'
+import type { CarDay, CarMonth, CarProfile, CarSource } from '../core/types'
 import {
-  compared, fetchedAfterwards, groupsOf, linesFor, monthDays, runs, savedInMonth, savedSoFar, saving, savingWords,
+  compared, costSoFar, fetchedAfterwards, groupsOf, linesFor, monthDays, monthSpan, monthsOf, periodDays, runs, savedInMonth,
+  savedSoFar, saving, savingWords, stillMissing,
 } from './Cars'
 
 const day = (date: string, ev: number | null, fuel: number | null = 80, backfilled = false): CarDay => ({
@@ -87,5 +88,40 @@ describe('the days fetched afterwards', () => {
     expect(monthDays(month(1, 0))).toBe('1 dag logget')
     expect(monthDays(month(30, 30))).toBe('30 dage hentet bagud')
     expect(monthDays(month(9, 6))).toBe('3 dage logget, 6 hentet bagud')
+  })
+})
+
+describe('the chart a month at a time', () => {
+  it('knows the log\'s months and each month\'s days, the whole month also before it is over', () => {
+    const days = [day('2026-11-29', 20), day('2026-11-30', 20), day('2026-12-01', 21), day('2026-12-09', 22)]
+    expect(monthsOf(days)).toEqual(['2026-11', '2026-12'])
+    expect(monthSpan('2026-12')).toEqual(['2026-12-01', '2026-12-31'])
+    expect(monthSpan('2028-02')).toEqual(['2028-02-01', '2028-02-29'])
+    const december = periodDays(...monthSpan('2026-12'))
+    expect(december).toHaveLength(31)
+    expect([december[0], december[30]]).toEqual(['2026-12-01', '2026-12-31'])
+    expect(periodDays('2026-10-24', '2026-10-26')).toEqual(['2026-10-24', '2026-10-25', '2026-10-26'])     // the clocks go back
+  })
+})
+
+describe('what the driving cost so far', () => {
+  it('compares the cars over the days all of them have a price', () => {
+    const [primary] = groupsOf(profile)
+    const lines = linesFor(primary, false)
+    const days = [day('2026-12-01', null, 80), day('2026-12-02', null, 80), day('2026-12-08', 20, 80), day('2026-12-09', 30, 90)]
+    const { count, totals } = costSoFar(days, primary, lines)
+    expect(count).toBe(2)
+    expect(totals.ev).toBeCloseTo((20 + 30) * 36500 / 365 / 100)
+    expect(totals.fuel).toBeCloseTo((80 + 90) * 36500 / 365 / 100)
+    expect(costSoFar([day('2026-12-01', null)], primary, lines).count).toBe(0)
+  })
+})
+
+describe('what of the half year back is missing', () => {
+  it('names the parts not in yet, but not a tariff that is not chosen, which has its own note', () => {
+    const source = (part: string | undefined, ok: boolean): CarSource => ({ name: `x ${part}`, part, ok, text: 't', at: 0, lastOk: null })
+    const sources = [source('spot', false), source('fuel', true), source('tariff', false), source(undefined, false)]
+    expect(stillMissing(sources, '').map((s) => s.part)).toEqual(['spot'])
+    expect(stillMissing(sources, 'Net A/S, Nettarif C').map((s) => s.part)).toEqual(['spot', 'tariff'])
   })
 })
