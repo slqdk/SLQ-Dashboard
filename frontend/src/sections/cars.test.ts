@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import type { CarDay, CarProfile } from '../core/types'
-import { compared, groupsOf, linesFor, runs, savedInMonth, savedSoFar, saving, savingWords } from './Cars'
+import type { CarDay, CarMonth, CarProfile } from '../core/types'
+import {
+  compared, fetchedAfterwards, groupsOf, linesFor, monthDays, runs, savedInMonth, savedSoFar, saving, savingWords,
+} from './Cars'
 
-const day = (date: string, ev: number | null, fuel: number | null = 80): CarDay => ({
-  day: date, temp: 0, rain: 0, snow: 0, petrolPrice: 13.5, dieselPrice: 12.3, spot: 0.5, elSmart: 1, elArrival: 3,
+const day = (date: string, ev: number | null, fuel: number | null = 80, backfilled = false): CarDay => ({
+  day: date, backfilled, filled: backfilled ? ['temp', 'spot', 'fuel'] : [], fuelWeek: backfilled ? '2026-11-30' : null, temp: 0, rain: 0, snow: 0, petrolPrice: 13.5, dieselPrice: 12.3, spot: 0.5, elSmart: 1, elArrival: 3,
   el2Smart: 1, el2Arrival: 3, evKwh: 20, evCold: 0.1, rangeKm: 300, ev2Kwh: 17, ev2Cold: 0.15, range2Km: 280,
   fuelCold: 0.03, ev, evArrival: 50, fuel, ev2: 30, ev2Arrival: 45, fuel2: 60,
 })
@@ -67,5 +69,23 @@ describe('the two groups', () => {
     expect(savingWords(-2.4)).toBe('Elbilen koster 2 kr mere pr. 100 km.')
     expect(savingWords(0.2)).toBe('Elbilen og brændstofbilen koster det samme pr. 100 km.')
     expect(savingWords(null)).toBe('Forskellen kommer, når begge priser er hentet.')
+  })
+})
+
+describe('the days fetched afterwards', () => {
+  it('finds each stretch of them, for the band behind the chart', () => {
+    const days = [day('2026-12-01', 20, 80, true), day('2026-12-02', 20, 80, true), day('2026-12-03', 20),
+      day('2026-12-04', 20, 80, true), day('2026-12-05', 20)]
+    expect(fetchedAfterwards(days)).toEqual([['2026-12-01', '2026-12-02'], ['2026-12-04', '2026-12-04']])
+    expect(fetchedAfterwards([day('2026-12-01', 20, 80, true)])).toEqual([['2026-12-01', '2026-12-01']])
+    expect(fetchedAfterwards([day('2026-12-01', 20)])).toEqual([])
+  })
+
+  it('says how a month\'s days came', () => {
+    const month = (days: number, backfilled: number) => ({ month: '2026-12', days, backfilled }) as CarMonth
+    expect(monthDays(month(9, 0))).toBe('9 dage logget')
+    expect(monthDays(month(1, 0))).toBe('1 dag logget')
+    expect(monthDays(month(30, 30))).toBe('30 dage hentet bagud')
+    expect(monthDays(month(9, 6))).toBe('3 dage logget, 6 hentet bagud')
   })
 })

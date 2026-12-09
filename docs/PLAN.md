@@ -1,6 +1,6 @@
 # SLQ Dashboard: plan and status
 
-Last updated 2026-12-08. Read this before changing anything.
+Last updated 2026-12-09. Read this before changing anything.
 
 ## Decided by Søren (2026-11-06, 2026-12-06)
 
@@ -22,7 +22,7 @@ Last updated 2026-12-08. Read this before changing anything.
 | Bilregnskab, 2026-12-08 late | Two groups replace the four cars: "En Primær bil, og en sekundær bil. begge kategorier har EN elbil, og EN brændstof bil", the fuel chosen in each, primary on the left and secondary on the right. "Primær el og brændstoff bil har samme km om året... samme med sekundær": "Pointen er at sammenligne hvad forskellen er". He writes the cars in again himself |
 | Bilregnskab, 2026-12-08, 22:24 | A "Med på siden" switch "ved hver bil", and the cars in a popup, "så den ikke kommer til at ligge langt nede når der kommer mere data" |
 | Bilregnskab, 2026-12-09 | Søren sent iNPUT's article on Recurrent's winter study ("Så mange kilometer koster vinterkulden din elbil", 7 December 2026); the electric cars' cold follows it from 0.15.1 |
-| Bilregnskab, 2026-12-09, 15:00 | The temperature for the cold is the mean from 6 to 18, not over the whole day and night: "Er det et gennemsnit af temperatur imellem 6 og 18?" ... "Yes. Gør det". And "Kan vi på nogen måde skaffe de data fra tidligere måneder? Et halvt år tilbage", the temperature and the prices |
+| Bilregnskab, 2026-12-09, 15:00 | The temperature for the cold is the mean from 6 to 18, not over the whole day and night: "Er det et gennemsnit af temperatur imellem 6 og 18?" ... "Yes. Gør det". And "Kan vi på nogen måde skaffe de data fra tidligere måneder? Et halvt år tilbage", the temperature and the prices: fetched once from 0.16.0, the days marked, the fuel from the EU's Weekly Oil Bulletin as OK keeps no history |
 | Target | Desktop PCs. Phones only have to work |
 | Platform | A new system of its own, in its own Proxmox container |
 | FamilyLog | The new system reads FamilyLog through an API. It can search, never post |
@@ -69,7 +69,7 @@ section registry, `update.sh`), same as SLQ Hub and FamilyLog.
 | Musik | Built (0.9.0) against Y2KMusicServer 1.2.1's own code, run against a stand-in: what plays, play, pause with a fade, next, volume, a playlist now, cast speakers, and the sound in the browser |
 | Printere | Built. One MQTT connection per printer, read only. Run against `tools/mock_printer.py`, never a real printer |
 | Kameraer | Built. Pictures every 5 seconds, live video in H.264 through the login, go2rtc behind it. Run in Chrome against real go2rtc and an RTSP test source, never a real C200 |
-| Bilregnskab | Built (0.11.0): a row a day from the first day, the costs worked out with each person's cars. Two electric cars since 0.12.0, picked from Open EV Data's list or typed in. Fixed costs in the price per 100 km since 0.13.0. Since 0.14.0 two groups, primary and secondary, each an electric car against a petrol or diesel car at one km a year, and what the electric car saves. Run against stand-ins; the three sources' answers were read from the real services when it was built |
+| Bilregnskab | Built (0.11.0): a row a day from the first day, the costs worked out with each person's cars. Two electric cars since 0.12.0, picked from Open EV Data's list or typed in. Fixed costs in the price per 100 km since 0.13.0. Since 0.14.0 two groups, primary and secondary, each an electric car against a petrol or diesel car at one km a year, and what the electric car saves. Since 0.16.0 the half year before the log began is fetched once. Run against stand-ins; the sources' answers were read from the real services when it was built |
 | Aktier | Works from Nordnet's CSV export, run on a real one: holdings, average cost, dividends and results per year, and the week as one line for all holdings with a sparkline for each. Prices from Yahoo, run on the real holdings: 10 of 11 found |
 
 ### How Printere and Kameraer work
@@ -224,9 +224,9 @@ skip their turns. Nothing is deleted, and who was given it is kept for when it c
 Kalender and FamilyLog still write to LogMyLife while it is off, so it has everything when
 it is turned on. A new install starts with SLQ DL and LogMyLife off.
 
-## Bilregnskab (0.11.0, two groups since 0.14.0)
+## Bilregnskab (0.11.0, two groups since 0.14.0, half a year back since 0.16.0)
 What 100 km costs in an electric car and a fuel car, for a primary and a secondary car, day by
-day from the day the section first ran. A row a day (`car_days`) keeps the raw figures: the pump
+day from the day the section first ran, and the half year before it fetched afterwards. A row a day (`car_days`) keeps the raw figures: the pump
 prices seen through the day, the mean temperature at home, and the 24 hours' spot prices and
 charges. The costs are worked out when asked for, with the asker's own cars (`model.py`), so a
 corrected car corrects the whole log. Each person has their own cars.
@@ -315,6 +315,32 @@ corrected car corrects the whole log. Each person has their own cars.
   0.15.2) with the day's mean, and the cold is worked out from the mean from 06:00 to 18:00, when
   the cars are driven (`model.driving_temp`). Today's later hours are a forecast until the next
   day. A day logged before 0.15.2 without its hours uses its mean over the whole day.
+- **Half a year back (0.16.0, `backfill.py`).** Søren: "Kan vi på nogen måde skaffe de data fra
+  tidligere måneder? Et halvt år tilbage eller sådan? Altså temperaturen og priserne". The first
+  time its job runs it notes the 183 days before that day and fetches them once, a source at a
+  time, in a thread of its own: Open-Meteo's archive for the hours' temperature, up to the week
+  the daily job still reaches; Energi Data Service's DayAheadPrices for the whole half year in one
+  question (about 17,700 quarters), made into Danish hours as the daily ones are, a 429's wait
+  kept over a restart; and the charges from the chosen tariff's rows, which the daily question
+  already brings 400 days back, so no question of their own: the days without charges get them
+  every turn, and at once when the daily job has the rows of a tariff Admin just chose. Only
+  what is missing is written, so a day logged as it happened keeps its figures (a logged day
+  without its hours gets them). Yesterday's row is made for the daily job to finish, and the
+  days of the last week it made get their weather at the daily job's next turn.
+  Petrol and diesel have no history at OK: its API has the prices of now only (its own
+  documentation), and the fuel companies' feeds that sites such as fuel-prices.eu collect are
+  not licensed for reuse. So they are the European Commission's Weekly Oil Bulletin for Denmark,
+  the price in force on each week's Monday, a national average with all taxes, from its price
+  history since 2005 (one xlsx of about 4.5 MB, read with the standard library): euro per 1000
+  litres and the krone's rate beside them, turned into kr per litre. A day has its week's price;
+  a week the bulletin skipped (Christmas, Easter) the week before's; days it has not reached yet
+  wait for the next bulletin, a few weeks at most, unless the log has OK's price for them. It is
+  not OK's price and does not follow the days within a week, and the page says so: © EU, CC BY
+  4.0, credited with the bulletin's address. Each row says what came afterwards (migration 3:
+  `backfilled` for a row made then, `filled` naming its figures, `fuel_week` the bulletin's
+  Monday). The page names the stretch "Hentet bagud" behind a band in the charts and above it in
+  the day tables, which show the newest 31 days until all are asked for; the months count their
+  days logged and fetched; each part's status is among the sources.
 
 The page shows, per group, today's cost per 100 km in each car, each electric car's range on a
 charge and what the electric car saves; a chart day by day; what the logged days cost at the
@@ -356,6 +382,12 @@ electric car saves.
   broadcast's code was read in both.
 - The Madplan against a real FamilyLog: FamilyLog's own tests on the branch, and a stand-in.
 - Bilregnskab's job against the real sources: OK's API, DatahubPricelist and Open-Meteo answered as the stand-ins do when it was built, but the job itself ran only against those. Which grid company the home has is Søren's to choose in Admin.
+- The half year back ran against stand-ins. Its readers ran on the real answers on 2026-12-09:
+  Open-Meteo's archive (176 whole days, no hour missing), DayAheadPrices (17,668 quarters in one
+  answer, all 182 days whole, the clocks going back included) and the bulletin's real file (all
+  1,095 weeks as openpyxl reads them; 17.37 and 17.20 kr/l for the week of 30 November 2026). The
+  bulletin's address holds the Commission's document id, which has stayed while the file was
+  updated week by week; if it changes, the status says HTTP 404 and `BULLETIN` needs the new one.
 - Search, Spil nu and YouTube against the real music server: built from its controllers and its
   own admin's calls, run against a stand-in. YouTube can ask for a sign-in from a server's
   address; the music server's own settings have the workarounds (cookies, player clients).
@@ -437,4 +469,4 @@ fresh as the last import.
 5. Photos on LogMyLife entries (FamilyLog's `_process`: resized, EXIF stripped)
 6. More SLQ DL facts, above all the 90s story and guests
 7. Bookmark import for Links
-8. Bilregnskab: choose the grid tariff and the power company's addition in Admin, and correct the cars
+8. Bilregnskab: choose the grid tariff and the power company's addition in Admin (the half year back gets the tariff at once), and correct the cars

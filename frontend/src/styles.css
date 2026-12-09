@@ -96,6 +96,7 @@
      value is in the tables. An electric car charged on coming home is its own colour, dashed. */
   --car-ev: #338ced;
   --car-fuel: #e76624;
+  --car-back: var(--raised);   /* behind the days of Bilregnskab's chart that were fetched afterwards */
 
   --night: #05101a;
   --grid: #1a2c38;
@@ -745,6 +746,12 @@ details ol { list-style: decimal; padding-left: 18px; margin: 6px 0; }
 .cars-table th .car-key { margin-right: 6px; }
 .cars-days tbody th:first-child { white-space: nowrap; }
 .cars-saved { font-weight: 600; }
+/* The days fetched afterwards: a band behind them in the chart, named in it, and a heading
+   above them in the day tables. */
+.cars-back { fill: var(--car-back); }
+.cars-back-label { fill: var(--mute); font: 500 12px var(--text); }
+.cars-days tbody tr.cars-split th { padding: 14px 0 6px; color: var(--mute); font-size: 14px; font-weight: 600; white-space: normal; }
+.cars-more { margin-top: 10px; }
 .cars-form { display: grid; gap: 16px; }
 .cars-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; align-items: start; }
 .cars-km { grid-column: 1 / -1; }

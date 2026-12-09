@@ -321,15 +321,92 @@ def energy_now() -> dict:
                          "Exchange_DK1_GB": 0.0, "Exchange_GreatBelt": 200.0, "Exchange_DK2_DE": -180.0, "Exchange_DK2_SE": 90.0}]}
 
 
-def day_ahead() -> dict:
-    start = now().astimezone(CPH).replace(minute=0, second=0, microsecond=0) - timedelta(hours=2)
+def day_ahead(query: dict | None = None) -> dict:
+    """The day-ahead prices quarter by quarter: around now, or between two dates when asked
+    for a stretch of the past (Bilregnskab's half year back), a little dearer in winter."""
+    asked = (query or {}).get("start", ["now"])[0]
+    if asked[:1].isdigit():
+        start = datetime.fromisoformat(asked).replace(tzinfo=CPH)
+        count = 4 * 24 * (datetime.fromisoformat(query["end"][0]).replace(tzinfo=CPH) - start).days
+    else:
+        start, count = now().astimezone(CPH).replace(minute=0, second=0, microsecond=0) - timedelta(hours=2), 4 * 42
     records = []
-    for i in range(4 * 42):
-        at = start + timedelta(minutes=15 * i)
+    for i in range(count):
+        at = (start.astimezone(timezone.utc) + timedelta(minutes=15 * i)).astimezone(CPH)
         hour = at.hour + at.minute / 60
-        value = .62 + .44 * math.sin((hour - 12) / 24 * 2 * math.pi) ** 2 + .34 * math.exp(-((hour - 18) ** 2) / 6)
-        records.append({"TimeUTC": stamp(at.astimezone(timezone.utc)), "PriceArea": "DK1", "DayAheadPriceDKK": round(value * 1000, 1)})
+        season = .12 * math.cos((at.timetuple().tm_yday - 15) / 365 * 2 * math.pi) + .05 * math.sin(at.toordinal() / 3)
+        value = .62 + season + .44 * math.sin((hour - 12) / 24 * 2 * math.pi) ** 2 + .34 * math.exp(-((hour - 18) ** 2) / 6)
+        records.append({"TimeUTC": stamp(at.astimezone(timezone.utc)), "TimeDK": stamp(at.replace(tzinfo=None)), "PriceArea": "DK1",
+                        "DayAheadPriceDKK": round(value * 1000, 1)})
     return {"records": records}
+
+
+def open_meteo_archive(query: dict) -> dict:
+    """Open-Meteo's archive: the hours from one date to another, with the seasons."""
+    first = datetime.fromisoformat(query["start_date"][0])
+    count = 24 * ((datetime.fromisoformat(query["end_date"][0]) - first).days + 1)
+    hours = [first + timedelta(hours=i) for i in range(count)]
+    temp = [round(9 + 7.5 * math.cos((h.timetuple().tm_yday - 205) / 365 * 2 * math.pi) + 3.5 * math.sin((h.hour - 9) / 24 * 2 * math.pi)
+                  + 2.5 * math.sin(h.toordinal() / 2.3), 1) for h in hours]
+    rain = [max(0.0, round(1.2 * math.sin(i / 7) - .6, 1)) for i in range(count)]
+    return {"latitude": 56.0, "longitude": 10.0, "timezone": "Europe/Copenhagen",
+            "hourly": {"time": [h.strftime("%Y-%m-%dT%H:%M") for h in hours], "temperature_2m": temp, "precipitation": rain,
+                       "snowfall": [round(r * .7, 1) if t < 0 else 0.0 for r, t in zip(rain, temp)]}}
+
+
+def bulletin_xlsx() -> bytes:
+    """The European Commission's Weekly Oil Bulletin's price history, as much of its shape
+    as Bilregnskab reads: the sheet "Prices with taxes" among others, a row a week newest
+    first from the Monday last published (on Thursdays), dates as day numbers, Denmark's
+    krone rate in euro and its prices in euro per 1000 litres between other countries'."""
+    import io
+    import zipfile
+    rate = 0.13405
+    newest = (now().astimezone(CPH) - timedelta(days=3)).date()
+    newest -= timedelta(days=newest.weekday())
+    heads = ["Consumer prices of petroleum products inclusive of duties and taxes", "CTR", "EU_price_with_tax_euro95",
+             "EU_price_with_tax_diesel", "CTR", "DK_exchange_rate", "DK_price_with_tax_euro95", "DK_price_with_tax_diesel",
+             "DK_price_with_tax_heating_oil", "CTR", "SE_exchange_rate", "SE_price_with_tax_euro95"]
+    strings = [*heads, "Euro-super 95  (I)", "1000 l", "Date", "EU_", "DK_", "SE_", "Notes:"]
+    s = {text: i for i, text in enumerate(dict.fromkeys(strings))}
+    letters = [chr(65 + i) for i in range(len(heads))]
+
+    def text(ref: str, value: str) -> str:
+        return f'<c r="{ref}" t="s"><v>{s[value]}</v></c>'
+
+    def number(ref: str, value: float) -> str:
+        return f'<c r="{ref}" s="1"><v>{value}</v></c>'
+
+    rows = [f'<row r="1">{"".join(text(f"{c}1", h) for c, h in zip(letters, heads))}</row>',
+            f'<row r="2">{text("G2", "Euro-super 95  (I)")}</row>',
+            f'<row r="3">{text("A3", "Date")}{text("G3", "1000 l")}{text("H3", "1000 l")}</row>']
+    for week in range(40):
+        monday = newest - timedelta(days=7 * week)
+        petrol = 14.2 + .6 * math.sin(week / 4) - week * .01
+        diesel = 13.1 + .5 * math.sin(week / 5 + 1)
+        r = 4 + week
+        rows.append(f'<row r="{r}">{number(f"A{r}", (monday - datetime(1899, 12, 30).date()).days)}{text(f"B{r}", "EU_")}'
+                    f'{number(f"C{r}", 1810.5)}{text(f"E{r}", "DK_")}{number(f"F{r}", rate)}'
+                    f'{number(f"G{r}", round(petrol * rate * 1000, 4))}{number(f"H{r}", round(diesel * rate * 1000, 4))}'
+                    f'{text(f"J{r}", "SE_")}{number(f"K{r}", 0.0903)}{number(f"L{r}", 1408.2)}</row>')
+    rows.append(f'<row r="{4 + 42}">{text(f"A{4 + 42}", "Notes:")}</row>')
+    main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    sheet = '<worksheet xmlns="{}"><sheetData>{}</sheetData></worksheet>'
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as book:
+        book.writestr("[Content_Types].xml", '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                      '<Default Extension="xml" ContentType="application/xml"/></Types>')
+        book.writestr("xl/workbook.xml", f'<workbook xmlns="{main}" xmlns:r="{rel}"><sheets>'
+                      '<sheet name="Consumption" sheetId="1" r:id="rId3"/><sheet name="Prices with taxes" sheetId="2" r:id="rId1"/>'
+                      '</sheets></workbook>')
+        book.writestr("xl/_rels/workbook.xml.rels", '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                      f'<Relationship Id="rId3" Type="{rel}/worksheet" Target="worksheets/sheet3.xml"/>'
+                      f'<Relationship Id="rId1" Type="{rel}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>')
+        book.writestr("xl/sharedStrings.xml", f'<sst xmlns="{main}">{"".join(f"<si><t>{t}</t></si>" for t in s)}</sst>')
+        book.writestr("xl/worksheets/sheet1.xml", sheet.format(main, "".join(rows)))
+        book.writestr("xl/worksheets/sheet3.xml", sheet.format(main, f'<row r="1">{text("A1", "Date")}</row>'))
+    return out.getvalue()
 
 
 def open_meteo(query: dict | None = None) -> dict:
@@ -608,7 +685,8 @@ def family_events(query: dict) -> dict:
 LIVE_HOSTS = {"api.adsb.lol", "api.adsbdb.com", "www.beredskabsinfo.dk", "nominatim.openstreetmap.org", "storage.googleapis.com",
               "www.rejseplanen.dk", "verkehr.autobahn.de", "api.windy.com", "api.rainviewer.com", "opendataapi.dmi.dk", "api.open-meteo.com",
               "niord.dma.dk", "api.energidataservice.dk", "via.ritzau.dk", "davidmegginson.github.io", "aviationweather.gov", "api.tomtom.com",
-              "stream.aisstream.io", "api.planespotters.net", "commons.wikimedia.org", "mobility-prices.ok.dk"}
+              "stream.aisstream.io", "api.planespotters.net", "commons.wikimedia.org", "mobility-prices.ok.dk",
+              "archive-api.open-meteo.com", "energy.ec.europa.eu"}
 SOCKET_MAGIC = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 
@@ -661,6 +739,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(dmi(parts[1], parts[3], query))
         if host == "api.open-meteo.com":
             return self._json(open_meteo(query))
+        if host == "archive-api.open-meteo.com":
+            return self._json(open_meteo_archive(query))
+        if host == "energy.ec.europa.eu":
+            return self._send(bulletin_xlsx(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         if host == "mobility-prices.ok.dk":
             return self._json(ok_fuel())
         if host == "niord.dma.dk":
@@ -668,7 +750,7 @@ class Handler(BaseHTTPRequestHandler):
         if host == "api.energidataservice.dk":
             if rest.endswith("DatahubPricelist"):
                 return self._json(pricelist(query))
-            return self._json(energy_now() if rest.endswith("PowerSystemRightNow") else day_ahead())
+            return self._json(energy_now() if rest.endswith("PowerSystemRightNow") else day_ahead(query))
         if host == "via.ritzau.dk":
             return self._text(politi(), "application/rss+xml")
         if host == "davidmegginson.github.io":

@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../core/api'
 import { cap, fullDate, kr, localDate, monthName, one, shortDay, whole } from '../core/format'
 import { usePoll } from '../core/usePoll'
-import type { Car, CarDay, CarLog, CarProfile, EvCatalogue, FuelType } from '../core/types'
+import type { Car, CarDay, CarLog, CarMonth, CarProfile, EvCatalogue, FuelType } from '../core/types'
 import { useWidth } from '../core/useWidth'
 import { Dialog, SectionHead } from './common'
 
@@ -11,6 +11,8 @@ const REFRESH_SECONDS = 300
 const ARRIVAL_KEY = 'slq-cars-arrival'
 const OPEN_EV_DATA = 'https://github.com/KilowattApp/open-ev-data'
 const WINTER_STUDY = 'https://www.inputmag.dk/saa-mange-kilometer-koster-vinterkulden-din-elbil/'
+const OIL_BULLETIN = 'https://energy.ec.europa.eu/data-and-analysis/weekly-oil-bulletin_en'
+const SHOWN_DAYS = 31           // the day tables' newest days, until all are asked for
 const FUEL_WORD: Record<FuelType, string> = { petrol: 'Benzin', diesel: 'Diesel' }
 const FUEL_CAR: Record<FuelType, string> = { petrol: 'Benzinbil', diesel: 'Dieselbil' }
 
@@ -94,6 +96,34 @@ export function savingWords(v: number | null, when = ''): string {
   return v > 0 ? `Elbilen sparer ${whole(v)} kr pr. 100 km${when}.` : `Elbilen koster ${whole(-v)} kr mere pr. 100 km${when}.`
 }
 
+/** The stretches of the log that were fetched afterwards, each as its first and last day. */
+export function fetchedAfterwards(days: CarDay[]): [string, string][] {
+  const out: [string, string][] = []
+  let first: string | null = null
+  let last = ''
+  for (const d of days) {
+    if (d.backfilled) {
+      first ??= d.day
+      last = d.day
+    } else if (first) {
+      out.push([first, last])
+      first = null
+    }
+  }
+  if (first) out.push([first, last])
+  return out
+}
+
+const dayCount = (n: number) => `${n} ${n === 1 ? 'dag' : 'dage'}`
+
+/** How a month's days came: as they happened, fetched afterwards, or some of each. */
+export function monthDays(m: CarMonth): string {
+  const logged = m.days - m.backfilled
+  if (!m.backfilled) return `${dayCount(m.days)} logget`
+  if (!logged) return `${dayCount(m.days)} hentet bagud`
+  return `${dayCount(logged)} logget, ${m.backfilled} hentet bagud`
+}
+
 const keyClass = (colour: Colour, arrival = false) => `car-key car-${colour}${arrival ? ' arrival' : ''}`
 
 export function LineKey({ colour, arrival = false }: { colour: Colour; arrival?: boolean }) {
@@ -151,6 +181,8 @@ function CostChart({ days, lines, top, title }: { days: CarDay[]; lines: Line[];
   const y = (v: number) => TOP + (1 - v / top) * (HEIGHT - TOP - BOTTOM)
   const day = days[hover ?? days.length - 1]
   const labelEvery = Math.max(1, Math.ceil(days.length / Math.max(2, Math.floor(plot / 90))))
+  const halfDay = days.length > 1 ? plot / span / 2 : 0
+  const afterwards = fetchedAfterwards(days)
 
   const move = (e: React.PointerEvent<SVGSVGElement>) => {
     const box = e.currentTarget.getBoundingClientRect()
@@ -168,7 +200,19 @@ function CostChart({ days, lines, top, title }: { days: CarDay[]; lines: Line[];
         {lines.map((l) => <li key={l.car}><LineKey colour={l.colour} arrival={l.arrival} />{l.name}</li>)}
       </ul>
       <svg width={width} height={HEIGHT} role="img" onPointerMove={move} onPointerLeave={() => setHover(null)}
-        aria-label={`${title}: pris pr. 100 km dag for dag siden ${fullDate(localDate(days[0].day))}. Tallene står i tabellerne herunder.`}>
+        aria-label={`${title}: pris pr. 100 km dag for dag siden ${fullDate(localDate(days[0].day))}.`
+          + afterwards.map(([first, last]) => ` Hentet bagud fra ${fullDate(localDate(first))} til ${fullDate(localDate(last))}.`).join('')
+          + ' Tallene står i tabellerne herunder.'}>
+        {afterwards.map(([first, last]) => {
+          const left = Math.max(LEFT, x(at(first)) - halfDay)
+          const right = Math.min(LEFT + plot, x(at(last)) + halfDay)
+          return (
+            <g key={first}>
+              <rect x={left} y={TOP} width={Math.max(0, right - left)} height={HEIGHT - TOP - BOTTOM} className="cars-back" />
+              {right - left > 100 && <text x={left + 8} y={HEIGHT - BOTTOM - 8} className="cars-back-label">Hentet bagud</text>}
+            </g>
+          )
+        })}
         {ticks.map((t) => (
           <g key={t}>
             <line x1={LEFT} x2={LEFT + plot} y1={y(t)} y2={y(t)} className="cars-grid" />
@@ -196,6 +240,7 @@ function CostChart({ days, lines, top, title }: { days: CarDay[]; lines: Line[];
         <strong>{cap(shortDay(localDate(day.day)))}</strong>
         <span>{degrees(day.temp)}</span>
         {lines.map((l) => <span key={l.car}><LineKey colour={l.colour} arrival={l.arrival} />{l.short} {money(day[l.car])}</span>)}
+        {day.backfilled && <span>Hentet bagud{day.fuelWeek ? ", brændstof som EU's ugepris" : ''}</span>}
       </div>
     </div>
   )
@@ -348,7 +393,7 @@ function Totals({ log, groups, arrival }: { log: CarLog; groups: Group[]; arriva
             </tr>
             {log.months.map((m) => (
               <tr key={m.month}>
-                <th scope="row">{cap(monthName(localDate(`${m.month}-01`)))}, en hel måned ({m.days} {m.days === 1 ? 'dag' : 'dage'} logget)</th>
+                <th scope="row">{cap(monthName(localDate(`${m.month}-01`)))}, en hel måned ({monthDays(m)})</th>
                 {linesFor(g, arrival).map((l) => <td key={l.car}>{money(m[`${l.car}Month` as keyof typeof m] as number | null)}</td>)}
                 {compared(g) && <td className="cars-saved">{money(savedInMonth(log.days, m.month, g))}</td>}
               </tr>
@@ -365,17 +410,21 @@ function Totals({ log, groups, arrival }: { log: CarLog; groups: Group[]; arriva
 }
 
 function DayTable({ days, groups, arrival }: { days: CarDay[]; groups: Group[]; arrival: boolean }) {
+  const [all, setAll] = useState(false)
+  const newest = [...days].reverse()
+  const rows = all ? newest : newest.slice(0, SHOWN_DAYS)
   return (
     <section className="cars-panel">
       <h2>Dag for dag</h2>
       <GroupTables groups={groups} table={(g) => {
         const second = g.n === 2
+        const columns = 2 + Number(g.fuelOn) + Number(g.evOn) + Number(g.evOn && arrival) + linesFor(g, arrival).length + Number(compared(g))
         return (
           <table className="holdings cars-table cars-days">
             <thead>
               <tr>
                 <th scope="col">Dag</th>
-                <th scope="col">Temp. kl. 6–18</th>
+                <th scope="col">Temp. kl.&nbsp;6&#8288;–&#8288;18</th>
                 {g.fuelOn && <th scope="col">{FUEL_WORD[g.fuelType]} kr/l</th>}
                 {g.evOn && <th scope="col">Strøm kr/kWh</th>}
                 {g.evOn && arrival && <th scope="col">Kl. 17 kr/kWh</th>}
@@ -383,21 +432,35 @@ function DayTable({ days, groups, arrival }: { days: CarDay[]; groups: Group[]; 
               </tr>
             </thead>
             <tbody>
-              {[...days].reverse().map((d) => (
-                <tr key={d.day}>
-                  <th scope="row">{cap(shortDay(localDate(d.day)))}</th>
-                  <td>{degrees(d.temp)}</td>
-                  {g.fuelOn && <td>{unit(g.fuelType === 'petrol' ? d.petrolPrice : d.dieselPrice)}</td>}
-                  {g.evOn && <td>{unit(second ? d.el2Smart : d.elSmart)}</td>}
-                  {g.evOn && arrival && <td>{unit(second ? d.el2Arrival : d.elArrival)}</td>}
-                  {linesFor(g, arrival).map((l) => <td key={l.car}>{money(d[l.car])}</td>)}
-                  {compared(g) && <td className="cars-saved">{money(saving(d[g.fuel], d[g.ev]))}</td>}
-                </tr>
+              {rows.map((d, i) => (
+                <Fragment key={d.day}>
+                  {d.backfilled && !rows[i - 1]?.backfilled && (
+                    <tr className="cars-split">
+                      <th colSpan={columns} scope="rowgroup">
+                        Hentet bagud{g.fuelOn ? `: ${FUEL_WORD[g.fuelType].toLowerCase()} er EU's ugepris, ikke OK's` : ''}
+                      </th>
+                    </tr>
+                  )}
+                  <tr>
+                    <th scope="row">{cap(shortDay(localDate(d.day)))}</th>
+                    <td>{degrees(d.temp)}</td>
+                    {g.fuelOn && <td>{unit(g.fuelType === 'petrol' ? d.petrolPrice : d.dieselPrice)}</td>}
+                    {g.evOn && <td>{unit(second ? d.el2Smart : d.elSmart)}</td>}
+                    {g.evOn && arrival && <td>{unit(second ? d.el2Arrival : d.elArrival)}</td>}
+                    {linesFor(g, arrival).map((l) => <td key={l.car}>{money(d[l.car])}</td>)}
+                    {compared(g) && <td className="cars-saved">{money(saving(d[g.fuel], d[g.ev]))}</td>}
+                  </tr>
+                </Fragment>
               ))}
             </tbody>
           </table>
         )
       }} />
+      {newest.length > SHOWN_DAYS && (
+        <button type="button" className="cars-more" onClick={() => setAll(!all)}>
+          {all ? `Vis kun de sidste ${SHOWN_DAYS} dage` : `Vis alle ${newest.length} dage`}
+        </button>
+      )}
       <p className="note">
         Kr. pr. 100 km med faste udgifter. Strøm er hvad en kWh kostede at lade gruppens elbil hjemme, med tariffer, afgift og moms.
       </p>
@@ -670,6 +733,16 @@ function HowItIsCounted({ log, catalogue }: { log: CarLog; catalogue: EvCatalogu
           Temperaturen er middel af timerne fra kl. 6 til 18 hjemme, når bilerne kører, fra Open-Meteo. For i dag er resten af
           dagen prognose; dagen efter er tallet endeligt.
         </li>
+        {log.loggedSince && log.since && log.since < log.loggedSince && (
+          <li>
+            Dagene før {fullDate(localDate(log.loggedSince))} er hentet bagud, én gang: temperaturen time for time fra
+            Open-Meteos arkiv, spotprisen fra Energi Data Service og tarifferne fra de samme tal som ellers. OK&apos;s pumpepriser
+            findes kun for i dag, så benzin og diesel er dér EU-Kommissionens ugepris for Danmark fra
+            {' '}<a href={OIL_BULLETIN} target="_blank" rel="noopener noreferrer">Weekly Oil Bulletin</a>: prisen om mandagen i
+            hver uge, et landsgennemsnit med alle afgifter, regnet om fra euro med bulletinens kurs. Det er ikke OK&apos;s egen
+            pris, og den følger ikke dagene inden for ugen. © Den Europæiske Union, CC BY 4.0.
+          </li>
+        )}
         <li>
           Listen over elbiler er fra <a href={OPEN_EV_DATA} target="_blank" rel="noopener noreferrer">Open EV Data ({OPEN_EV_DATA})</a>
           {listed && `, med data fra ${monthName(listed)} ${listed.getFullYear()}`}.
@@ -723,6 +796,8 @@ export function Cars({ onAuthLost }: { onAuthLost: () => void }) {
   const what = groups.length > 1 ? 'den primære og den sekundære bil' : groups[0]?.n === 2 ? 'den sekundære bil' : 'den primære bil'
   const text = `Hvad 100 km koster i en elbil og en brændstofbil, for ${what}, dag for dag`
     + (log.since ? ` siden ${fullDate(localDate(log.since))}.` : '.')
+    + (log.since && log.loggedSince && log.since < log.loggedSince
+      ? ` Logget fra ${fullDate(localDate(log.loggedSince))}, dagene før er hentet bagud.` : '')
 
   return (
     <main className="page cars-page">

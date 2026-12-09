@@ -17,7 +17,8 @@ Proxmox LXC. **Read `docs/PLAN.md` first: decisions, what is built, what is open
   per section (`sections/life/` is LogMyLife's timeline, with its placement in `layout.ts`),
   `admin/` users and setup. `sections/Cars.tsx` is Bilregnskab; its cost model is
   `backend/app/sections/cars/model.py`, its list of electric cars `cars/evs.json`, made by
-  `tools/ev_catalogue.py` from Open EV Data.
+  `tools/ev_catalogue.py` from Open EV Data, and `cars/backfill.py` fetches the half year
+  before the log began, once.
 - `tools/mock_upstreams.py` — stand-ins for every live source (`APP_LIVE_MOCK`), Jolpica,
   RSS, Google, go2rtc, Yahoo, FamilyLog and the music server.
   `tools/mock_printer.py` — a stand-in Bambu printer, real TLS and MQTT.
@@ -70,12 +71,19 @@ Proxmox LXC. **Read `docs/PLAN.md` first: decisions, what is built, what is open
   and answers 429. The day-ahead prices come once a day, so `energy.price_job` asks only when
   those in hand run out and keeps them over a restart; a 429's wait is kept. Bilregnskab takes
   its spot prices from there, and asks for the chosen grid tariff once a day and the list of
-  tariffs once a week, both kept over a restart.
+  tariffs once a week, both kept over a restart. Its half year back asks DayAheadPrices once, for
+  the whole of it, and keeps a 429's wait over a restart.
 - **Bilregnskab logs raw figures.** A day keeps the prices and the temperature; the costs are
-  worked out with each person's own cars when asked for. Nothing in the log is deleted.
+  worked out with each person's own cars when asked for. Nothing in the log is deleted. The half
+  year before the log began is fetched once into what is missing only, and each day says what came
+  that way (`backfilled`, `filled`, `fuel_week`); the page marks it.
 - **Open EV Data is credited.** Its licence, `cars/EVS_LICENSE.txt`, stays beside `evs.json`, and
   the page that offers the list names it with its address. EV Database's data are not used: its
   terms forbid automated collection.
+- **The Weekly Oil Bulletin is credited.** The fuel prices of the half year back are the European
+  Commission's (© EU, CC BY 4.0), and the page names the bulletin with its address and says they
+  are not OK's. The fuel companies' own feeds, as collected by others, are not reused: they are not
+  licensed for it.
 - **Nordnet rows are a person's own.** Nothing from them reaches a log or an error
   text, only the last four digits of a depot number are kept, and real exports stay
   out of the repo and its tests. Only ISINs go to Yahoo.

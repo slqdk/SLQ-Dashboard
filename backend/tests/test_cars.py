@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import time
 from datetime import date, datetime, timedelta, timezone
 
 import httpx
@@ -613,3 +614,288 @@ def test_the_catalogue_comes_with_its_licence():
     folder = Path(__file__).resolve().parents[1] / "app" / "sections" / "cars"
     licence = (folder / "EVS_LICENSE.txt").read_text(encoding="utf-8")
     assert "Open EV Data (https://github.com/KilowattApp/open-ev-data)" in licence and "MIT" in licence
+
+
+# ---------- half a year back ----------
+
+def _shift(day: str, days: int) -> str:
+    return (date.fromisoformat(day) + timedelta(days=days)).isoformat()
+
+
+KRONE = 0.13377568493150685              # euro per krone, as the bulletin has it
+
+
+def _workbook(weeks: list[tuple[str, float | None, float | None]], sheet: str = "Prices with taxes",
+              country: str = "DK") -> bytes:
+    """The Weekly Oil Bulletin's price history, in as much of its shape as is read: another
+    sheet first, a row a week newest first, dates as day numbers, the krone's rate and the
+    prices in euro per 1000 litres among another country's columns, and notes under it."""
+    import io
+    import zipfile
+    heads = ["Consumer prices of petroleum products", "CTR", "EU_price_with_tax_euro95", "CTR",
+             f"{country}_exchange_rate", f"{country}_price_with_tax_euro95", f"{country}_price_with_tax_diesel"]
+    strings = [*heads, "EU_", f"{country}_"]
+    s = {text: i for i, text in enumerate(strings)}
+    text = lambda ref, value: f'<c r="{ref}" t="s"><v>{s[value]}</v></c>'           # noqa: E731
+    number = lambda ref, value: f'<c r="{ref}" s="7"><v>{value}</v></c>'           # noqa: E731
+    rows = [f'<row r="1">{"".join(text(f"{chr(65 + i)}1", h) for i, h in enumerate(heads))}</row>',
+            '<row r="2"><c r="F2" t="inlineStr"><is><t>Euro-super 95  (I)</t></is></c></row>', '<row r="3"/>']
+    for n, (monday, petrol, diesel) in enumerate(weeks, start=4):
+        cells = [number(f"A{n}", (date.fromisoformat(monday) - date(1899, 12, 30)).days), text(f"B{n}", "EU_"),
+                 number(f"C{n}", 1829.37), text(f"D{n}", f"{country}_"), number(f"E{n}", KRONE)]
+        cells += [number(f"{col}{n}", price * KRONE * 1000) for col, price in (("F", petrol), ("G", diesel)) if price is not None]
+        rows.append(f'<row r="{n}">{"".join(cells)}</row>')
+    rows.append(f'<row r="{len(weeks) + 6}"><c r="A{len(weeks) + 6}" t="inlineStr"><is><t>Notes:</t></is></c></row>')
+    main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as book:
+        book.writestr("xl/workbook.xml", f'<workbook xmlns="{main}" xmlns:r="{rel}"><sheets>'
+                      f'<sheet name="Consumption" sheetId="1" r:id="rId2"/><sheet name="{sheet}" sheetId="2" r:id="rId1"/>'
+                      '</sheets></workbook>')
+        book.writestr("xl/_rels/workbook.xml.rels", '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                      f'<Relationship Id="rId2" Target="worksheets/sheet2.xml"/><Relationship Id="rId1" Target="/xl/worksheets/sheet1.xml"/>'
+                      '</Relationships>')
+        book.writestr("xl/sharedStrings.xml", f'<sst xmlns="{main}">{"".join(f"<si><t>{t}</t></si>" for t in strings)}</sst>')
+        book.writestr("xl/worksheets/sheet1.xml", f'<worksheet xmlns="{main}"><sheetData>{"".join(rows)}</sheetData></worksheet>')
+        book.writestr("xl/worksheets/sheet2.xml", f'<worksheet xmlns="{main}"><sheetData><row r="1"/></sheetData></worksheet>')
+    return out.getvalue()
+
+
+WEEKS = [("2026-11-30", 17.37, 17.20), ("2026-11-23", 17.67, 17.50), ("2026-11-09", 17.87, None)]   # no bulletin on 16 November
+
+
+def test_the_bulletin_gives_denmarks_price_each_week_in_kr_per_litre():
+    from app.sections.cars import backfill
+    assert backfill.weekly_fuel(_workbook(WEEKS)) == {"2026-11-30": (17.37, 17.2), "2026-11-23": (17.67, 17.5),
+                                                      "2026-11-09": (17.87, None)}
+
+
+@pytest.mark.parametrize("data", [b"<html>Just a moment...</html>", _workbook(WEEKS, country="SE"),
+                                  _workbook(WEEKS, sheet="Prices wo taxes")])
+def test_a_file_that_is_not_the_bulletins_is_said_to_be_so(data):
+    from app.sections.cars import backfill
+    with pytest.raises(backfill.Unreadable):
+        backfill.weekly_fuel(data)
+
+
+def test_each_day_has_its_weeks_price_and_a_week_without_a_bulletin_the_week_befores():
+    from app.sections.cars import backfill
+    days = backfill.fuel_days(backfill.weekly_fuel(_workbook(WEEKS)), "2026-11-08", "2026-12-08")
+    assert "2026-11-08" not in days                                     # its week is not in the file
+    assert days["2026-11-09"] == (17.87, None, "2026-11-09") and days["2026-11-15"][2] == "2026-11-09"
+    assert days["2026-11-18"] == (17.87, None, "2026-11-09")             # the week of 16 November had none
+    assert days["2026-12-06"] == (17.37, 17.2, "2026-11-30")
+    assert "2026-12-07" not in days                                     # not published yet: no price, no guess
+
+
+class _File:
+    def __init__(self, content: bytes):
+        self.content = content
+
+
+def _mondays(first: str, last: str) -> list[str]:
+    day = date.fromisoformat(first)
+    day -= timedelta(days=day.weekday())
+    out = []
+    while day.isoformat() <= last:
+        out.append(day.isoformat())
+        day += timedelta(days=7)
+    return out[::-1]
+
+
+def _rows_around(today: str) -> list[dict]:
+    """The chosen tariff's rows as the daily question brings them, valid all the half year."""
+    since, until = f"{_shift(today, -400)}T00:00:00", f"{_shift(today, 400)}T00:00:00"
+    return [{**r, "ValidFrom": since, "ValidTo": until} for r in (TARIFF_ROWS[1], *TARIFF_ROWS[2:5])]
+
+
+@pytest.fixture
+def history(fresh_db, monkeypatch):
+    """The half year's three sources, standing in, with what each was asked."""
+    from app.core import settings
+    from app.sections.cars import backfill
+    today = _today()
+    asked: list[tuple[str, dict]] = []
+    answers = {"fail": set(), "busy": False, "until": today}
+
+    def fetch(url, params=None, headers=None, timeout=None):
+        params = dict(params or {})
+        name = {backfill.ARCHIVE: "archive", backfill.DAY_AHEAD: "spot", backfill.BULLETIN: "bulletin"}[url]
+        asked.append((name, params))
+        if name in answers["fail"]:
+            raise httpx.ConnectError("no route to http://example.invalid?key=secret")
+        if name == "archive":
+            first, last = date.fromisoformat(params["start_date"]), date.fromisoformat(params["end_date"])
+            days = [(first + timedelta(days=i)).isoformat() for i in range((last - first).days + 1)]
+            return _Answer(_weather(days, [5.0] * len(days)))
+        if name == "spot":
+            if answers["busy"]:
+                request = httpx.Request("GET", url)
+                response = httpx.Response(429, text="Too many requests. Try again in 1200 seconds.", request=request)
+                raise httpx.HTTPStatusError("429", request=request, response=response)
+            tz = settings.tz()
+            at = datetime.combine(date.fromisoformat(params["start"]), datetime.min.time(), tz).astimezone(timezone.utc)
+            stop = datetime.combine(date.fromisoformat(params["end"]), datetime.min.time(), tz).astimezone(timezone.utc)
+            records = []
+            while at < stop:
+                records.append({"TimeUTC": at.strftime("%Y-%m-%dT%H:%M:%S"), "PriceArea": "DK1", "DayAheadPriceDKK": 600.0})
+                at += timedelta(minutes=15)
+            return _Answer({"records": records})
+        return _File(_workbook([(m, 14.0, 13.0) for m in _mondays(_shift(today, -200), answers["until"])]))
+
+    monkeypatch.setattr(backfill.source, "fetch", fetch)
+    return {"asked": asked, "answers": answers, "today": today}
+
+
+def _named(statuses: list[dict]) -> dict:
+    return {s["name"]: s for s in statuses}
+
+
+def test_the_half_year_before_the_log_is_fetched_once_a_source_at_a_time(history):
+    from app.sections.cars import backfill, store
+    today = _seed()                                                     # the log's own first day
+    backfill.job()
+    asked = dict(history["asked"])
+    assert sorted(asked) == ["archive", "bulletin", "spot"]
+    start = _shift(today, -183)
+    assert (asked["archive"]["start_date"], asked["archive"]["end_date"]) == (start, _shift(today, -8))
+    assert (asked["spot"]["start"], asked["spot"]["end"]) == (_shift(start, -1), today)
+    assert json.loads(asked["spot"]["filter"]) == {"PriceArea": ["DK1"]}
+    days = {d["day"]: d for d in store.days()}
+    oldest = days[start]
+    assert oldest["backfilled"] is True and oldest["filled"] == ["temp", "spot", "fuel"]
+    assert oldest["tempHours"] == [4.0, 6.0] * 12 and oldest["spot"] == [0.6] * 24 and oldest["area"] == "DK1"
+    assert (oldest["petrolSum"], oldest["petrolN"], oldest["dieselSum"]) == (14.0, 1, 13.0)
+    assert oldest["fuelWeek"] == _mondays(start, start)[0]
+    assert days[_shift(today, -8)]["tempHours"] and days[_shift(today, -7)]["temp"] is None   # the daily job's week
+    assert days[_shift(today, -2)]["spot"] and days[_shift(today, -1)]["spot"] is None         # and its yesterday
+    assert days[today]["backfilled"] is False and days[today]["filled"] == []
+    assert all(s["ok"] for s in backfill.status() if s["name"] != "Hentet bagud: tariffer")
+    history["asked"].clear()
+    backfill.job()
+    assert history["asked"] == []                                       # once
+
+
+def test_a_day_logged_as_it_happened_keeps_its_figures(history):
+    from app.sections.cars import backfill
+    day = _seed(_shift(_today(), -30))
+    backfill.job()
+    kept = _row(day)
+    assert kept["backfilled"] is False and kept["fuelWeek"] is None
+    assert (kept["petrolSum"], kept["petrolN"], kept["temp"], kept["spot"]) == (13.49, 1, -5.0, _day()["spot"])
+    assert kept["filled"] == ["temp"] and kept["tempHours"]             # only its hours were missing
+
+
+def test_a_429_from_energi_data_service_is_waited_out_even_over_a_restart(history):
+    from app.sections.cars import backfill, sources, store
+    history["answers"]["busy"] = True
+    backfill.job()
+    assert _named(backfill.status())["Hentet bagud: spotpriser"]["text"] == "HTTP 429, prøver igen om 21 min"
+    history["answers"]["busy"] = False
+    history["asked"].clear()
+    sources.reset()                                                     # a restart
+    backfill.job()
+    assert history["asked"] == []
+    held = store.state("backfill")
+    held["parts"]["spot"]["next"] = 0                                   # the wait is over
+    store.keep("backfill", held)
+    backfill.job()
+    assert [name for name, _ in history["asked"]] == ["spot"]
+    assert _named(backfill.status())["Hentet bagud: spotpriser"]["ok"] is True
+
+
+def test_a_part_that_fails_is_said_by_the_kind_of_error_and_tried_an_hour_later(history):
+    from app.core import logs
+    from app.sections.cars import backfill
+    history["answers"]["fail"] = {"archive"}
+    backfill.job()
+    assert sorted(name for name, _ in history["asked"]) == ["archive", "bulletin", "spot"]    # the others go on
+    assert _named(backfill.status())["Hentet bagud: temperatur"]["text"] == "ConnectError"
+    assert "secret" not in json.dumps(backfill.status()) and "secret" not in logs.tail()
+    history["answers"]["fail"] = set()
+    history["asked"].clear()
+    backfill.job()
+    assert history["asked"] == []
+
+
+def test_the_last_days_wait_for_the_next_bulletin(history):
+    from app.sections.cars import backfill, store
+    today = history["today"]
+    history["answers"]["until"] = _shift(today, -20)                     # the newest bulletin is a few weeks old
+    backfill.job()
+    status = _named(backfill.status())["Hentet bagud: benzin og diesel"]
+    assert status["ok"] is True and "næste uges bulletin" in status["text"]
+    held = store.state("backfill")["parts"]["fuel"]
+    assert held["done"] is False and held["next"] > time.time() + 6 * 24 * 3600
+    assert _row(_shift(today, -30))["fuelWeek"] and _row(_shift(today, -2))["petrolN"] == 0
+
+
+def test_the_charges_come_from_the_chosen_tariff_without_a_question(history):
+    from app.core import settings
+    from app.sections.cars import backfill, store
+    today = _seed()
+    backfill.job()
+    waiting = _named(backfill.status())["Hentet bagud: tariffer"]
+    assert waiting["ok"] is False and "Admin" in waiting["text"]
+    old = _shift(today, -100)
+    assert _row(old)["tariff"] is None
+    settings.save({"carTariff": f"{GLN}|C"})
+    store.keep("tariff", {"key": f"{GLN}|C", "name": "Net A/S, Nettarif C", "rows": _rows_around(today), "at": time.time()})
+    history["asked"].clear()
+    backfill.job()
+    assert history["asked"] == []
+    filled = _row(old)
+    assert filled["tariffName"] == "Net A/S, Nettarif C" and filled["tariff"][18] == pytest.approx(PEAK + STATE)
+    assert "tariff" in filled["filled"] and _row(_shift(today, -1))["tariff"] is None     # yesterday is the daily job's
+    assert _named(backfill.status())["Hentet bagud: tariffer"]["ok"] is True
+
+
+def test_the_page_is_told_which_days_were_fetched_afterwards(client, history):
+    from app.sections.cars import backfill
+    today = _seed()
+    backfill.job()
+    log = client.get("/api/s/cars/log").json()
+    assert log["since"] == _shift(today, -183) and log["loggedSince"] == today
+    oldest = log["days"][0]
+    assert oldest["backfilled"] is True and oldest["fuelWeek"]
+    assert oldest["fuel"] == pytest.approx(100 / 18 * (1 + oldest["fuelCold"]) * 14.0)
+    assert log["days"][-1]["backfilled"] is False
+    month = next(m for m in log["months"] if m["month"] == oldest["day"][:7])
+    assert month["backfilled"] == month["days"]
+    assert "Hentet bagud: benzin og diesel" in [s["name"] for s in log["sources"]]
+    assert "hentet bagud fra" in client.get("/api/admin/setup").json()["status"]["cars"]["text"]
+
+
+def test_a_tariff_just_chosen_reaches_the_days_before_at_once(upstream):
+    from app.core import settings
+    from app.sections.cars import backfill, sources, store
+    store.keep("backfill", {"first": upstream["today"], "start": "2026-10-01", "parts": {}})
+    store.make_day("2026-11-01")
+    settings.save({"carTariff": f"{GLN}|C"})
+    sources.job()                                                       # the daily job brings the tariff's rows
+    day = _row("2026-11-01")
+    assert day["tariff"][0] == pytest.approx(NIGHT + STATE) and day["filled"] == ["tariff"] and day["backfilled"]
+    assert _named(backfill.status())["Hentet bagud: tariffer"]["text"] == "1 dag med Net A/S, Nettarif C"
+
+
+def test_the_backfill_can_have_the_weather_asked_at_the_daily_jobs_next_turn(upstream):
+    from app.sections.cars import sources
+    sources.job()
+    sources.job()
+    assert [name for name, _ in upstream["asked"]].count("weather") == 1
+    sources.soon("weather")                                             # days of the last week were made
+    sources.job()
+    assert [name for name, _ in upstream["asked"]].count("weather") == 2
+
+
+def test_days_the_log_has_its_own_pump_prices_for_wait_for_no_bulletin(history):
+    from app.sections.cars import backfill, store
+    today = history["today"]
+    newest = _mondays(_shift(today, -10), _shift(today, -10))[0]       # the bulletin has reached the week before last
+    history["answers"]["until"] = newest
+    for n in range(1, (date.fromisoformat(today) - date.fromisoformat(newest)).days - 6):
+        _seed(_shift(newest, 6 + n))                                    # the days after it, logged with OK's prices
+    backfill.job()
+    held = store.state("backfill")["parts"]["fuel"]
+    assert held["done"] is True and "bulletin" not in held["text"]

@@ -386,6 +386,12 @@ export type Car = 'ev' | 'evArrival' | 'fuel' | 'ev2' | 'ev2Arrival' | 'fuel2'
  *  is left out. */
 export interface CarDay extends Record<Car, number | null> {
   day: string
+  /** The row was made afterwards: the half year before the log began, fetched once. */
+  backfilled: boolean
+  /** The figures written afterwards: 'temp', 'spot', 'tariff', 'fuel'. */
+  filled: string[]
+  /** The Monday of the EU's week price, when the day's fuel price is that and not OK's. */
+  fuelWeek: string | null
   temp: number | null
   rain: number | null
   snow: number | null
@@ -408,6 +414,8 @@ export interface CarDay extends Record<Car, number | null> {
 export interface CarMonth extends Record<Car, number | null> {
   month: string
   days: number
+  /** Of them, the days fetched afterwards. */
+  backfilled: number
   evMonth: number | null
   evArrivalMonth: number | null
   fuelMonth: number | null
@@ -431,6 +439,8 @@ export interface CarLog {
   /** Each car's fixed costs on its group's km, in kr per 100 km: already in the days' figures. */
   fixedPer100: Record<Car, number>
   since: string | null
+  /** The first day logged as it happened; the days before it were fetched afterwards. */
+  loggedSince: string | null
   sources: CarSource[]
 }
 

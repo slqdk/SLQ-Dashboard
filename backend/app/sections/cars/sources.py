@@ -9,8 +9,10 @@
   DatahubPricelist: the household tariff chosen in Admin, Energinet's transmission and
   system tariffs and the tax on power. Tariffs change a few times a year, so they are
   asked for once a day, and the list of grid tariffs once a week.
-* Temperature: Open-Meteo (no key), the hours of yesterday and today at home, every
+* Temperature: Open-Meteo (no key), the hours of the last week and today at home, every
   three hours. Today's mean holds forecast hours until the day is over.
+
+The half year before the log began is fetched once, afterwards: backfill.py.
 
 A failure is recorded by the kind of error, never its text: httpx puts the address in it.
 """
@@ -73,6 +75,12 @@ def _failed(name: str, problem: BaseException | str) -> None:
 
 def danish(number: float, decimals: int) -> str:
     return f"{number:.{decimals}f}".replace(".", ",")
+
+
+def soon(name: str) -> None:
+    """Ask `name` at the next turn: the backfill made days of the last week, which the
+    daily job gives their weather."""
+    _next.pop(name, None)
 
 
 def _due(name: str) -> bool:
@@ -227,8 +235,12 @@ def _tariff() -> None:
         return
     newest = max(company, key=lambda r: str(r.get("ValidFrom")))
     name = f"{newest.get('ChargeOwner') or gln}, {newest.get('Note') or code}"
+    fresh = held.get("key") != f"{gln}|{code}"
     store.keep("tariff", {"key": f"{gln}|{code}", "name": name, "rows": rows, "at": time.time()})
     _done("tariff", name)
+    if fresh:                               # a tariff just chosen: the days before get it at once
+        from . import backfill
+        backfill.charges()
 
 
 def tariff_choices(records: list[dict], day: str) -> list[dict]:
@@ -265,16 +277,19 @@ def tariff_list() -> list[dict]:
 
 # ---- the spot prices, from DK live ----
 
-def spot_hours(prices: list[dict], day: str) -> list[float | None]:
-    """The day's 24 Danish hours, each the mean of its quarters. On the day the clocks go
+def spot_days(prices: list[dict]) -> dict[str, list[float | None]]:
+    """Each day's 24 Danish hours, each the mean of its quarters. On the day the clocks go
     back, the hour that comes twice is the mean of both."""
     tz = settings.tz()
-    buckets: list[list[float]] = [[] for _ in range(24)]
+    buckets: dict[str, list[list[float]]] = {}
     for p in prices:
         at = datetime.fromtimestamp(p["time"] / 1000, tz)
-        if at.date().isoformat() == day:
-            buckets[at.hour].append(float(p["dkk"]))
-    return [round(sum(b) / len(b), 5) if b else None for b in buckets]
+        buckets.setdefault(at.date().isoformat(), [[] for _ in range(24)])[at.hour].append(float(p["dkk"]))
+    return {day: [round(sum(b) / len(b), 5) if b else None for b in hours] for day, hours in buckets.items()}
+
+
+def spot_hours(prices: list[dict], day: str) -> list[float | None]:
+    return spot_days(prices).get(day) or [None] * 24
 
 
 def _fill(day: str) -> None:

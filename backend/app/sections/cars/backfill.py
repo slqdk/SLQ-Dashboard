@@ -1,0 +1,371 @@
+"""Half a year back, fetched once: the days before the log began, so the development can be
+followed from further back. Søren, 9 December 2026: "Kan vi på nogen måde skaffe de data fra
+tidligere måneder? Et halvt år tilbage eller sådan? Altså temperaturen og priserne".
+
+The first time the job runs it notes the half year before that day and fetches it a source
+at a time, each with one question:
+
+* The temperature hour by hour: Open-Meteo's archive, up to the week the daily job still
+  reaches (sources.WEATHER_BACK), which fills in the rest.
+* The spot prices: Energi Data Service's DayAheadPrices for the whole half year, quarter by
+  quarter, made into Danish hours as the daily ones are. History does not change, so it is
+  asked once, and a 429's wait is kept, over a restart too.
+* The grid's and the state's charges: the chosen tariff's rows, which the daily question
+  already brings 400 days back, so no question of its own. The days without them get them
+  every turn, and at once when the daily job has the rows of a tariff Admin just chose.
+* Petrol and diesel: OK's API has only the prices of now, and the fuel companies' feeds are
+  not licensed for reuse. So it is the European Commission's Weekly Oil Bulletin for
+  Denmark: the price in force on each week's Monday, a national average with all taxes, from
+  its price history since 2005, one file of about 4.5 MB. It is not OK's price, and the page
+  says which days have it. © European Union, CC BY 4.0, turned from euro per 1000 litres
+  into kr per litre at the bulletin's own rate.
+
+Only what is missing is written: a day logged as it happened keeps its figures. A row made
+here is marked `backfilled`, each figure written here is named in `filled`, and a fuel price
+from the bulletin keeps its Monday in `fuel_week`. A failure is recorded by the kind of
+error, never its text.
+"""
+from __future__ import annotations
+
+import io
+import json
+import threading
+import time
+import zipfile
+from datetime import date, timedelta
+from xml.etree import ElementTree
+
+import httpx
+
+from ...core import logs, settings
+from ..dklive import energy, source
+from . import sources, store
+
+DAYS = 183                              # half a year
+KEY = "backfill"                        # what store.state keeps it under
+CHARGES = "backfillCharges"             # the charges' own, as the daily job writes it too
+ARCHIVE = "https://archive-api.open-meteo.com/v1/archive"
+DAY_AHEAD = "https://api.energidataservice.dk/dataset/DayAheadPrices"
+BULLETIN = ("https://energy.ec.europa.eu/document/download/906e60ca-8b6a-44e7-8589-652854d2fd3f_en"
+            "?filename=Weekly_Oil_Bulletin_Prices_History_maticni_4web.xlsx")
+SHEET = "Prices with taxes"
+RATE, PETROL, DIESEL = "DK_exchange_rate", "DK_price_with_tax_euro95", "DK_price_with_tax_diesel"
+KRONE = (0.05, 0.5)                     # euro per krone: anything else is not the krone's rate
+AFTER_FAILURE = 3600.0
+AFTER_UNREADABLE = 24 * 3600.0          # a file that is not the bulletin's, or has changed its shape
+NEXT_BULLETIN = 7 * 24 * 3600.0         # the last days wait for the bulletin to reach them
+BULLETIN_TRIES = 3
+NAMES = {"temp": "Hentet bagud: temperatur", "spot": "Hentet bagud: spotpriser",
+         "fuel": "Hentet bagud: benzin og diesel", "tariff": "Hentet bagud: tariffer"}
+MONTHS = ("januar", "februar", "marts", "april", "maj", "juni", "juli", "august", "september", "oktober",
+          "november", "december")
+MAIN = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+RID = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+
+_charging = threading.Lock()
+
+
+class Unreadable(ValueError):
+    """The bulletin's file was not what it has been: not a workbook, or without Denmark."""
+
+
+def _shift(day: str, days: int) -> str:
+    return (date.fromisoformat(day) + timedelta(days=days)).isoformat()
+
+
+def _when(day: str) -> str:
+    d = date.fromisoformat(day)
+    return f"{d.day}. {MONTHS[d.month - 1]} {d.year}"
+
+
+def _each(start: str, end: str) -> list[str]:
+    """Every day from `start` to `end`."""
+    first, last = date.fromisoformat(start), date.fromisoformat(end)
+    return [(first + timedelta(days=i)).isoformat() for i in range((last - first).days + 1)]
+
+
+def _days(n: int) -> str:
+    return f"{n} dag" if n == 1 else f"{n} dage"
+
+
+def _span(days) -> str:
+    days = sorted(days)
+    return f"fra {_when(days[0])} til {_when(days[-1])}" if days else ""
+
+
+# ---- what is kept between turns ----
+
+def _held() -> dict:
+    """The half year, fixed the first time: the DAYS days before the day the job first ran.
+    Yesterday is the daily job's to finish, so its row is made then, if the log is without it."""
+    held = store.state(KEY) or {}
+    if not held.get("first"):
+        first = store.today()
+        held = {"first": first, "start": _shift(first, -DAYS), "parts": {}}
+        store.keep(KEY, held)
+        store.make_day(_shift(first, -1))
+    held.setdefault("parts", {})
+    return held
+
+
+def _due(held: dict, part: str) -> bool:
+    p = held["parts"].get(part) or {}
+    return not p.get("done") and time.time() >= float(p.get("next") or 0.0)
+
+
+def _record(held: dict, part: str, ok: bool, text: str, done: bool = False, wait: float = 0.0, **more) -> None:
+    """A part's status, kept over a restart; a failure into the log once per episode."""
+    p = held["parts"].get(part) or {}
+    if not ok and p.get("ok", True):
+        logs.record_problem("cars", f"{NAMES[part]}: {text}")
+    at = int(time.time() * 1000)
+    held["parts"][part] = {**p, **more, "done": done, "ok": ok, "text": text, "at": at,
+                           "lastOk": at if ok else p.get("lastOk"), "next": time.time() + wait}
+    store.keep(KEY, held)
+
+
+def status() -> list[dict]:
+    held = store.state(KEY) or {}
+    if not held:
+        return []
+    shown = lambda name, p: {"name": name, "ok": p["ok"], "text": p["text"], "at": p["at"], "lastOk": p.get("lastOk")}  # noqa: E731
+    out = [shown(NAMES[part], p) for part, p in (held.get("parts") or {}).items() if part in NAMES]
+    charged = store.state(CHARGES)
+    out.append(shown(NAMES["tariff"], charged) if charged else {
+        "name": NAMES["tariff"], "ok": False, "at": int(time.time() * 1000), "lastOk": None,
+        "text": "venter på, at netselskabets tarif vælges under Admin → Opsætning → Bilregnskab"})
+    return out
+
+
+# ---- the temperature ----
+
+def _temp(held: dict) -> None:
+    s = settings.load()
+    start, end = held["start"], _shift(held["first"], -(sources.WEATHER_BACK + 1))
+    params = {"latitude": f"{float(s['homeLat']):.4f}", "longitude": f"{float(s['homeLon']):.4f}",
+              "start_date": start, "end_date": end, "hourly": "temperature_2m,precipitation,snowfall",
+              "timezone": s.get("timezone") or "Europe/Copenhagen"}
+    found = sources.weather_days(source.fetch(ARCHIVE, params=params, timeout=60.0).json())
+    found = {day: v for day, v in found.items() if start <= day <= end}
+    if not found:
+        _record(held, "temp", False, "ingen hele dage i svaret", wait=AFTER_FAILURE)
+        return
+    written = store.fill_weather(found)
+    _record(held, "temp", True, f"{_days(written)} {_span(found)}", done=True)
+
+
+# ---- the spot prices ----
+
+def _spot(held: dict) -> None:
+    area = settings.load().get("priceArea") or "DK1"
+    start, end = held["start"], _shift(held["first"], -2)
+    # A day more at each end: the service reads the dates in its own time, the days are Danish.
+    params = {"start": _shift(start, -1), "end": _shift(end, 2), "sort": "TimeUTC ASC", "limit": (DAYS + 4) * 100,
+              "filter": json.dumps({"PriceArea": [area]})}
+    try:
+        records = source.fetch(DAY_AHEAD, params=params, timeout=120.0).json().get("records") or []
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code != 429:
+            raise
+        wait = energy.stated_wait(exc)
+        _record(held, "spot", False, f"HTTP 429, prøver igen om {wait} min", wait=wait * 60.0)
+        return
+    found = {day: hours for day, hours in sources.spot_days(energy.prices(records)).items() if start <= day <= end}
+    if not found:
+        _record(held, "spot", False, "ingen priser i svaret", wait=AFTER_FAILURE)
+        return
+    written = store.fill_spot(found, area)
+    sources.soon("weather")                 # days of the last week, which the daily job gives their weather
+    _record(held, "spot", True, f"{_days(written)} i {area} {_span(found)}", done=True)
+
+
+# ---- petrol and diesel: the EU's Weekly Oil Bulletin ----
+
+def _column(ref: str) -> int:
+    """A cell's column from its reference: "A4" is 0, "BK4" 62."""
+    n = 0
+    for ch in ref:
+        if not ch.isalpha():
+            break
+        n = n * 26 + ord(ch.upper()) - 64
+    return n - 1
+
+
+def _sheet(book: zipfile.ZipFile, name: str) -> str:
+    """The file in the workbook that holds the sheet called `name`."""
+    workbook = ElementTree.fromstring(book.read("xl/workbook.xml"))
+    rid = next((s.get(RID) for s in workbook.iter(f"{MAIN}sheet") if s.get("name") == name), None)
+    rels = ElementTree.fromstring(book.read("xl/_rels/workbook.xml.rels"))
+    target = next((r.get("Target") for r in rels if rid and r.get("Id") == rid), None)
+    if not target:
+        raise Unreadable(f"no sheet called {name!r}")
+    return target.lstrip("/") if target.startswith("/") else f"xl/{target}"
+
+
+def _strings(book: zipfile.ZipFile) -> list[str]:
+    try:
+        root = ElementTree.fromstring(book.read("xl/sharedStrings.xml"))
+    except KeyError:
+        return []
+    return ["".join(t.text or "" for t in si.iter(f"{MAIN}t")) for si in root.iter(f"{MAIN}si")]
+
+
+def _epoch(book: zipfile.ZipFile) -> date:
+    """Day 0 of the workbook's dates, which are counted in days."""
+    found = ElementTree.fromstring(book.read("xl/workbook.xml")).find(f"{MAIN}workbookPr")
+    return date(1904, 1, 1) if found is not None and found.get("date1904") in ("1", "true") else date(1899, 12, 30)
+
+
+def _rows(book: zipfile.ZipFile, path: str, strings: list[str], keep: set[int]):
+    """The sheet's rows one at a time as {column: number or text}, read as they come so the
+    whole sheet is never in memory. Once `keep` has columns, only those are read."""
+    with book.open(path) as raw:
+        for _, row in ElementTree.iterparse(raw):
+            if row.tag != f"{MAIN}row":
+                continue
+            cells: dict[int, float | str] = {}
+            at = -1
+            for c in row.iter(f"{MAIN}c"):
+                at = _column(c.get("r")) if c.get("r") else at + 1
+                if keep and at not in keep:
+                    continue
+                kind, v = c.get("t"), c.find(f"{MAIN}v")
+                if kind == "inlineStr":
+                    cells[at] = "".join(t.text or "" for t in c.iter(f"{MAIN}t"))
+                elif v is None or v.text is None:
+                    continue
+                elif kind == "s":
+                    cells[at] = strings[int(v.text)]
+                elif kind in ("str", "e", "b"):
+                    cells[at] = v.text
+                else:
+                    cells[at] = float(v.text)
+            row.clear()
+            yield cells
+
+
+def _litre(eur_per_1000, rate: float) -> float | None:
+    if not isinstance(eur_per_1000, float):
+        return None
+    price = eur_per_1000 / 1000 / rate
+    return round(price, 3) if sources.PLAUSIBLE[0] <= price <= sources.PLAUSIBLE[1] else None
+
+
+def weekly_fuel(data: bytes) -> dict[str, tuple[float | None, float | None]]:
+    """{Monday: (petrol, diesel)} in kr per litre for Denmark, from the bulletin's price
+    history: a row a week, newest first, in euro per 1000 litres with all taxes, and the
+    krone's rate in euro beside them. Raises Unreadable when the file is not that."""
+    try:
+        book = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile:
+        raise Unreadable("not a workbook") from None
+    with book:
+        try:
+            strings, epoch, path = _strings(book), _epoch(book), _sheet(book, SHEET)
+        except (KeyError, ElementTree.ParseError):
+            raise Unreadable("not a workbook") from None
+        columns: dict[str, int] = {}
+        keep: set[int] = set()
+        out: dict[str, tuple[float | None, float | None]] = {}
+        try:
+            for cells in _rows(book, path, strings, keep):
+                if not columns:
+                    named = {text: at for at, text in cells.items() if isinstance(text, str)}
+                    if all(name in named for name in (RATE, PETROL, DIESEL)):
+                        columns = {name: named[name] for name in (RATE, PETROL, DIESEL)}
+                        keep.update({0, *columns.values()})
+                    continue
+                when, rate = cells.get(0), cells.get(columns[RATE])
+                if not isinstance(when, float) or not isinstance(rate, float) or not KRONE[0] <= rate <= KRONE[1]:
+                    continue
+                prices = (_litre(cells.get(columns[PETROL]), rate), _litre(cells.get(columns[DIESEL]), rate))
+                if prices != (None, None):
+                    out[(epoch + timedelta(days=int(when))).isoformat()] = prices
+        except (ElementTree.ParseError, IndexError, ValueError) as exc:
+            raise Unreadable(type(exc).__name__) from None
+    if not columns:
+        raise Unreadable("Denmark is not in the sheet")
+    return out
+
+
+def fuel_days(weeks: dict[str, tuple], start: str, end: str) -> dict[str, tuple]:
+    """{day: (petrol, diesel, Monday)}: each day has its week's price, the one in force on its
+    Monday. A week the bulletin skipped, as at Christmas and Easter, has the week before's;
+    days of a week it has not reached yet have none."""
+    newest = max(weeks) if weeks else ""
+    out = {}
+    day, last = date.fromisoformat(start), date.fromisoformat(end)
+    while day <= last:
+        monday = (day - timedelta(days=day.weekday())).isoformat()
+        week = monday if monday in weeks else _shift(monday, -7) if monday < newest else None
+        if week in weeks:
+            out[day.isoformat()] = (*weeks[week], week)
+        day += timedelta(days=1)
+    return out
+
+
+def _fuel(held: dict) -> None:
+    start, end = held["start"], _shift(held["first"], -1)
+    tries = int((held["parts"].get("fuel") or {}).get("tries") or 0) + 1
+    try:
+        weeks = weekly_fuel(source.fetch(BULLETIN, timeout=120.0).content)
+    except Unreadable:
+        _record(held, "fuel", False, "svaret var ikke bulletinens regneark", wait=AFTER_UNREADABLE, tries=tries)
+        return
+    found = fuel_days(weeks, start, end)
+    if not found:
+        _record(held, "fuel", False, "ingen uger i halvåret", wait=AFTER_UNREADABLE, tries=tries)
+        return
+    written = store.fill_fuel(found)
+    sources.soon("weather")
+    weeks_used = sorted({monday for _, _, monday in found.values()})
+    text = f"{_days(written)}, ugepriser {_span(weeks_used)}"
+    # Days after the newest bulletin's week that the log has no pump price for either come
+    # with the next bulletin: asked again in a week, a few times at most.
+    reached, priced = _shift(max(weeks), 6), store.with_fuel(start, end)
+    waiting = [day for day in _each(_shift(reached, 1), end) if day not in priced]
+    if waiting and tries < BULLETIN_TRIES:
+        _record(held, "fuel", True, f"{text}; {_days(len(waiting))} mere kommer med næste uges bulletin",
+                wait=NEXT_BULLETIN, tries=tries)
+    else:
+        _record(held, "fuel", True, text, done=True, tries=tries)
+
+
+# ---- the grid's and the state's charges: no question of their own ----
+
+def charges() -> None:
+    """The chosen tariff's charges into the days without them, from the half year's first day
+    to the day before yesterday (the daily job does yesterday and today): every turn, and
+    from the daily job at once when it has the rows of a tariff just chosen."""
+    held = store.state(KEY) or {}
+    gln, code = sources.chosen()
+    tariff = store.state("tariff") or {}
+    if not held.get("start") or not gln or tariff.get("key") != f"{gln}|{code}":
+        return
+    with _charging:
+        written = 0
+        for day in store.without_tariff(held["start"], _shift(store.today(), -2)):
+            hours = sources.tariff_hours(tariff.get("rows") or [], day, gln, code)
+            if hours:
+                store.fill_tariff(day, tariff.get("name", ""), hours)
+                written += 1
+        held_before = store.state(CHARGES)
+        if written or held_before is None:
+            total = int((held_before or {}).get("count") or 0) + written
+            at = int(time.time() * 1000)
+            store.keep(CHARGES, {"ok": True, "text": f"{_days(total)} med {tariff.get('name', '')}", "at": at, "lastOk": at,
+                                 "count": total})
+
+
+def job() -> None:
+    held = _held()
+    for part, run in (("temp", _temp), ("spot", _spot), ("fuel", _fuel)):
+        if not _due(held, part):
+            continue
+        try:
+            run(held)
+        except Exception as exc:            # one part's trouble never stops the others
+            if not isinstance(exc, (httpx.HTTPError, ValueError)):
+                logs.record_exception(exc, f"cars backfill {part}")
+            _record(held, part, False, source.why(exc), wait=AFTER_FAILURE)
+    charges()

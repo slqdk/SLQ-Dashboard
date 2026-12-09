@@ -4,7 +4,9 @@ own cars, and what the job keeps between turns.
 A day keeps its raw figures: the pump prices seen through the day, the temperature at home
 hour by hour and as the day's mean, and the 24 hours' spot prices and grid charges. The costs are worked out when
 asked for, with the asker's cars (model.py), so a person who corrects a car corrects the
-whole log. Nothing is deleted: the log is for following the development.
+whole log. Nothing is deleted: the log is for following the development. The half year
+before the log began is fetched afterwards, once (backfill.py), into what is missing only,
+and each day says what of it came that way.
 """
 from __future__ import annotations
 
@@ -59,6 +61,14 @@ def migrate_1(con) -> None:
 def migrate_2(con) -> None:
     """Each hour's temperature, so the day's is worked out from the hours the cars drive."""
     con.execute("ALTER TABLE car_days ADD COLUMN temp_hours TEXT")    # JSON: 24 hourly °C at home, Danish hours
+
+
+def migrate_3(con) -> None:
+    """What was fetched afterwards (backfill.py): the rows made then, the figures written
+    then, and the Monday of the EU's week price where the fuel price is that."""
+    con.execute("ALTER TABLE car_days ADD COLUMN backfilled INTEGER NOT NULL DEFAULT 0")   # 1: the row was made afterwards
+    con.execute("ALTER TABLE car_days ADD COLUMN filled TEXT")        # JSON: the figures written afterwards
+    con.execute("ALTER TABLE car_days ADD COLUMN fuel_week TEXT")     # the bulletin's Monday, YYYY-MM-DD
 
 
 # ---- what the job keeps ----
@@ -132,7 +142,112 @@ def _day(r) -> dict:
             "petrolHigh": r["petrol_high"], "dieselSum": r["diesel_sum"], "dieselN": r["diesel_n"],
             "dieselLow": r["diesel_low"], "dieselHigh": r["diesel_high"], "area": r["area"],
             "spot": json.loads(r["spot"]) if r["spot"] else None, "tariffName": r["tariff_name"],
-            "tariff": json.loads(r["tariff"]) if r["tariff"] else None}
+            "tariff": json.loads(r["tariff"]) if r["tariff"] else None,
+            "backfilled": bool(r["backfilled"]), "filled": json.loads(r["filled"]) if r["filled"] else [],
+            "fuelWeek": r["fuel_week"]}
+
+
+# ---- what was fetched afterwards (backfill.py): only what is missing is written ----
+
+def _made(con, day: str) -> None:
+    """The day's row, made afterwards if the log did not have it."""
+    con.execute("INSERT OR IGNORE INTO car_days (day, updated_at, backfilled) VALUES (?,?,1)", (day, db.utcnow()))
+
+
+def make_day(day: str) -> None:
+    """A day made afterwards, for the daily job to finish (yesterday)."""
+    with db.connect() as con:
+        _made(con, day)
+
+
+def _noted(filled: str | None, figure: str) -> str:
+    said = json.loads(filled) if filled else []
+    return json.dumps(said if figure in said else [*said, figure])
+
+
+def fill_weather(found: dict[str, tuple]) -> int:
+    """{day: (mean °C, rain, snow, the 24 hours)} into the days without their hours. A day
+    that has its mean keeps it; the hours are what was missing."""
+    written = 0
+    with db.connect() as con:
+        for day, (temp, rain, snow, hours) in sorted(found.items()):
+            _made(con, day)
+            r = con.execute("SELECT temp_hours, filled FROM car_days WHERE day=?", (day,)).fetchone()
+            if r["temp_hours"]:
+                continue
+            kept = json.dumps([None if h is None else round(h, 2) for h in hours])
+            con.execute("UPDATE car_days SET temp=COALESCE(temp, ?), rain=COALESCE(rain, ?), snow=COALESCE(snow, ?),"
+                        " temp_hours=?, filled=?, updated_at=? WHERE day=?",
+                        (round(temp, 2), round(rain, 2), round(snow, 2), kept, _noted(r["filled"], "temp"), db.utcnow(), day))
+            written += 1
+    return written
+
+
+def fill_spot(found: dict[str, list], area: str) -> int:
+    """{day: the 24 hours' spot prices} into the hours a day is without; known hours stay."""
+    written = 0
+    with db.connect() as con:
+        for day, hours in sorted(found.items()):
+            if all(h is None for h in hours):
+                continue
+            _made(con, day)
+            r = con.execute("SELECT spot, filled FROM car_days WHERE day=?", (day,)).fetchone()
+            held = json.loads(r["spot"]) if r["spot"] else [None] * 24
+            merged = [b if b is not None else h for b, h in zip(held, hours)]
+            if merged == held:
+                continue
+            con.execute("UPDATE car_days SET area=COALESCE(area, ?), spot=?, filled=?, updated_at=? WHERE day=?",
+                        (area, json.dumps(merged), _noted(r["filled"], "spot"), db.utcnow(), day))
+            written += 1
+    return written
+
+
+def fill_fuel(found: dict[str, tuple]) -> int:
+    """{day: (petrol, diesel, the bulletin's Monday)} into the days no pump price was seen on."""
+    written = 0
+    with db.connect() as con:
+        for day, (petrol, diesel, monday) in sorted(found.items()):
+            if petrol is None and diesel is None:
+                continue
+            _made(con, day)
+            r = con.execute("SELECT petrol_n, diesel_n, filled FROM car_days WHERE day=?", (day,)).fetchone()
+            wrote = False
+            for name, price in (("petrol", petrol), ("diesel", diesel)):
+                if price is None or r[f"{name}_n"]:
+                    continue
+                con.execute(f"UPDATE car_days SET {name}_sum=?, {name}_n=1, {name}_low=?, {name}_high=? WHERE day=?",
+                            (price, price, price, day))
+                wrote = True
+            if wrote:
+                con.execute("UPDATE car_days SET fuel_week=?, filled=?, updated_at=? WHERE day=?",
+                            (monday, _noted(r["filled"], "fuel"), db.utcnow(), day))
+                written += 1
+    return written
+
+
+def with_fuel(start: str, end: str) -> set[str]:
+    """The days from `start` to `end` with a pump price, seen or fetched afterwards."""
+    with db.connect() as con:
+        rows = con.execute("SELECT day FROM car_days WHERE (petrol_n > 0 OR diesel_n > 0) AND day BETWEEN ? AND ?",
+                           (start, end)).fetchall()
+    return {r["day"] for r in rows}
+
+
+def without_tariff(start: str, end: str) -> list[str]:
+    with db.connect() as con:
+        rows = con.execute("SELECT day FROM car_days WHERE tariff IS NULL AND day BETWEEN ? AND ? ORDER BY day",
+                           (start, end)).fetchall()
+    return [r["day"] for r in rows]
+
+
+def fill_tariff(day: str, name: str, hours: list) -> None:
+    """The charges into a day the log has without them: no row is made for them."""
+    with db.connect() as con:
+        r = con.execute("SELECT tariff, filled FROM car_days WHERE day=?", (day,)).fetchone()
+        if r is None or r["tariff"]:
+            return
+        con.execute("UPDATE car_days SET tariff_name=?, tariff=?, filled=?, updated_at=? WHERE day=?",
+                    (name, json.dumps(hours), _noted(r["filled"], "tariff"), db.utcnow(), day))
 
 
 def days(limit: int = SHOWN_DAYS) -> list[dict]:
@@ -186,12 +301,14 @@ def markup() -> float:
 def log(user_id: int) -> dict:
     cars = profile(user_id)
     worked = [model.day_costs(d, cars, markup()) for d in days()]
-    from . import sources                   # its status, and the tariff's name
+    from . import backfill, sources         # their status, and the tariff's name
+    logged = [d["day"] for d in worked if not d["backfilled"]]
     return {"profile": cars, "customised": customised(user_id), "defaults": model.DEFAULT_PROFILE,
             "markup": markup(), "tariff": sources.tariff_name(), "area": settings.load().get("priceArea") or "DK1",
             "days": worked, "months": model.months(worked, cars), "totals": model.totals(worked, cars),
             "fixedPer100": {car: model.fixed_per_100(cars, car) for car in model.CARS},
-            "since": worked[0]["day"] if worked else None, "sources": sources.status()}
+            "since": worked[0]["day"] if worked else None, "loggedSince": logged[0] if logged else None,
+            "sources": sources.status() + backfill.status()}
 
 
 def today() -> str:
@@ -223,8 +340,10 @@ def setup_status() -> dict:
     from . import sources
     name = sources.tariff_name()
     with db.connect() as con:
-        first = con.execute("SELECT MIN(day) AS day FROM car_days").fetchone()["day"]
-    started = f" Logger siden {first}." if first else ""
+        first = con.execute("SELECT MIN(day) AS day FROM car_days WHERE backfilled=0").fetchone()["day"]
+        back = con.execute("SELECT MIN(day) AS day FROM car_days WHERE backfilled=1").fetchone()["day"]
+    started = (f" Logger siden {first}, hentet bagud fra {back}." if first and back else f" Logger siden {first}." if first
+               else f" Hentet bagud fra {back}." if back else "")
     if not name:
         return {"ok": False, "text": f"Vælg netselskabets tarif under Bilregnskab herunder.{started}"}
     return {"ok": True, "text": f"Tarif: {name}.{started}"}

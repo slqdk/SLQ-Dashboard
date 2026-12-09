@@ -353,6 +353,26 @@ check(await page.locator('.cars-table th:text-is("Elbilen sparer")').count() ===
   `the totals and the log day by day say what the electric car saved, each group in its own half: ${JSON.stringify(carHalves)}`)
 check((await page.textContent('.cars-how')).includes('Eksempel Net A/S, Nettarif C'), 'the power price says which tariff it has')
 check(await page.locator('.cars-how a[href="https://github.com/KilowattApp/open-ev-data"]').count() === 1, 'the list of electric cars names where it is from')
+// The half year before the log began, fetched once when the app first ran.
+const backText = await page.textContent('.section-head')
+check(/dag for dag siden .+ Logget fra .+, dagene før er hentet bagud\./.test(backText), `the page says the days before the log were fetched afterwards: ${backText}`)
+check(await page.locator('.cars-chart svg .cars-back').count() === 2 && await page.locator('.cars-chart svg .cars-back-label:text-is("Hentet bagud")').count() === 2,
+  'each chart has the days fetched afterwards behind a band named so')
+const splits = await page.locator('.cars-days tr.cars-split').allTextContents()
+check(splits.length === 2 && splits.every((s) => s.includes("er EU's ugepris, ikke OK's")) && await page.locator('.cars-days').first().locator('tbody tr').count() === 32,
+  `the day tables show the newest 31 days, with a heading where those fetched afterwards begin: ${splits[0]}`)
+await page.click('.cars-more')
+const allRows = await page.locator('.cars-days').first().locator('tbody tr:not(.cars-split)').count()
+const oldest = await page.locator('.cars-days').first().locator('tbody tr:not(.cars-split)').last().locator('td').allTextContents()
+check(allRows > 150 && oldest.filter((t) => /^\d+ kr$/.test(t)).length >= 2 && /\d,\d+/.test(oldest[1]),
+  `"Vis alle" shows the half year, its oldest day with a fuel price and the electric car's power from the tariff Admin chose: ${allRows} days, ${oldest.join(' | ')}`)
+await page.click('.cars-more')
+check(/hentet bagud\)/.test(await page.locator('.cars-table:not(.cars-days)').first().textContent()), 'the months say how many of their days were fetched afterwards')
+check(await page.locator(`.cars-how a[href="https://energy.ec.europa.eu/data-and-analysis/weekly-oil-bulletin_en"]`).count() === 1
+  && (await page.textContent('.cars-how')).includes('CC BY 4.0'), 'the fuel prices fetched afterwards name the EU\'s Weekly Oil Bulletin and its licence')
+const backSources = await page.locator('.cars-sources li:has-text("Hentet bagud")').allTextContents()
+check(backSources.length === 4 && backSources.some((s) => s.includes('ugepriser fra')) && backSources.some((s) => s.includes('med Eksempel Net A/S')),
+  `and how each part of it went: ${backSources.join(' | ')}`)
 await openCars()
 check(await page.locator('dialog.cars-dialog fieldset label:has-text("Med på siden")').count() === 4, '"Ret bilerne" opens the cars in a popup, each car with its own switch')
 await page.keyboard.press('Escape')

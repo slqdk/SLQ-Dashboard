@@ -297,6 +297,7 @@ def day_costs(day: dict, profile: dict, markup_ore: float) -> dict:
 
     return {
         "day": day["day"],
+        "backfilled": bool(day.get("backfilled")), "filled": day.get("filled") or [], "fuelWeek": day.get("fuelWeek"),
         "temp": temp, "rain": day.get("rain"), "snow": day.get("snow"),
         "petrolPrice": pump["petrol"], "dieselPrice": pump["diesel"],
         "spot": sum(spot_known) / len(spot_known) if spot_known else None,
@@ -329,7 +330,7 @@ def months(days: list[dict], profile: dict) -> list[dict]:
     out = []
     for month in sorted(by_month, reverse=True):
         rows = by_month[month]
-        entry: dict = {"month": month, "days": len(rows)}
+        entry: dict = {"month": month, "days": len(rows), "backfilled": sum(1 for r in rows if r.get("backfilled"))}
         for car in CARS:
             known = [r[car] for r in rows if r[car] is not None]
             average = sum(known) / len(known) if known else None
