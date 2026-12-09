@@ -810,7 +810,7 @@ def test_a_429_holds_the_half_year_and_dk_live_alike_even_over_a_restart(history
     backfill.job()
     said = _named(backfill.status())["Hentet bagud: spotpriser"]
     assert said["part"] == "spot" and said["ok"] is False
-    assert said["text"].startswith("Energi Data Service har bedt om en pause (HTTP 429), prøver igen kl. ")
+    assert "Energi Data Service har bedt om en pause (HTTP 429), prøver igen kl. " in said["text"]
     assert energy.blocked_until() > (time.time() + 20 * 60) * 1000      # DK live's question waits as well
     history["answers"]["busy"] = False
     history["asked"].clear()
@@ -821,7 +821,7 @@ def test_a_429_holds_the_half_year_and_dk_live_alike_even_over_a_restart(history
     energy.price_job()                                                  # DK live, right after the restart
     assert history["asked"] == []
     held = store.state("backfill")
-    held["parts"]["spot"]["next"] = 0                                   # the wait is over
+    held["parts"]["spot"].update({"next": 0, "wait_quarters": 0})      # the wait is over
     store.keep("backfill", held)
     energy.reset()
     backfill.job()
@@ -835,7 +835,7 @@ def test_the_half_year_waits_while_dk_live_is_told_to(history):
     energy.block(int((time.time() + 600) * 1000))
     backfill.job()
     assert "spot" not in [name for name, _ in history["asked"]]
-    assert "prøver igen kl. " in _named(backfill.status())["Hentet bagud: spotpriser"]["text"]
+    assert "venter på Energi Data Service til kl. " in _named(backfill.status())["Hentet bagud: spotpriser"]["text"]
 
 
 def test_a_time_to_try_again_is_said_in_danish_time():
@@ -1038,3 +1038,41 @@ def test_the_tariffs_rows_reach_a_year_before_the_first_day_fetched(upstream):
     sources.job()
     asked = [p for name, p in upstream["asked"] if name == "tariff"]
     assert len(asked) == 2 and asked[1]["start"] == "2022-11-04"
+
+
+def test_a_pause_for_the_quarters_does_not_hold_the_hours_before_them(history):
+    from app.core import settings
+    from app.sections.cars import backfill, store
+    store.keep("backfill", {"first": "2026-12-09", "start": "2026-06-09", "parts": {
+        "spot": {"done": True, "ok": True, "text": "", "at": 0, "since": "2026-06-09"}}})
+    settings.save({"carBackMonths": 24})
+    history["answers"]["busy"] = True                                   # DayAheadPrices answers 429
+    backfill.job()
+    assert _row("2024-12-09")["spot"] and _row("2025-09-30")["spot"]    # Elspotprices' hours came all the same
+    assert _row("2025-10-01")["spot"] is None and _row("2026-06-08")["spot"] is None
+    said = _named(backfill.status())["Hentet bagud: spotpriser"]
+    assert said["ok"] is False and "mangler fra 1. oktober 2025 til 8. juni 2026: Energi Data Service har bedt om en pause" in said["text"]
+    history["answers"]["busy"] = False
+    history["asked"].clear()
+    held = store.state("backfill")
+    held["parts"]["spot"].update({"next": 0, "wait_quarters": 0})      # the pause is over
+    store.keep("backfill", held)
+    from app.sections.dklive import energy
+    energy.reset()
+    backfill.job()
+    assert [name for name, _ in history["asked"] if name in ("spot", "elspot")] == ["spot"]    # only what was missing
+    assert _row("2025-10-01")["spot"] == [0.6] * 24 and store.state("backfill")["parts"]["spot"]["done"]
+
+
+def test_days_the_tariff_has_no_prices_for_are_said(history):
+    from app.core import settings
+    from app.sections.cars import backfill, sources, store
+    today = _today()
+    backfill.job()
+    settings.save({"carTariff": f"{GLN}|C"})
+    rows = [{**r, "ValidFrom": f"{_shift(today, -60)}T00:00:00"} for r in _rows_around(today)]     # the code is two months old
+    store.keep("tariff", {"key": f"{GLN}|C", "name": "Net A/S, Nettarif C", "rows": rows, "at": time.time(), "from": sources.window()})
+    backfill.charges()
+    said = _named(backfill.status())["Hentet bagud: tariffer"]
+    assert said["ok"] is False and "uden, da tariffen ikke har priser fra " in said["text"]
+    assert _row(_shift(today, -30))["tariff"] and _row(_shift(today, -90))["tariff"] is None

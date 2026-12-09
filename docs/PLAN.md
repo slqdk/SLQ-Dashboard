@@ -25,6 +25,7 @@ Last updated 2026-12-09. Read this before changing anything.
 | Bilregnskab, 2026-12-09, 15:00 | The temperature for the cold is the mean from 6 to 18, not over the whole day and night: "Er det et gennemsnit af temperatur imellem 6 og 18?" ... "Yes. Gør det". And "Kan vi på nogen måde skaffe de data fra tidligere måneder? Et halvt år tilbage", the temperature and the prices: fetched once from 0.16.0, the days marked, the fuel from the EU's Weekly Oil Bulletin as OK keeps no history |
 | Bilregnskab, 2026-12-09, 15:50 | On 0.16.0's first run the electric cars had no price for the half year ("Betyder det ikke at det ikke kunne hentes?"), and "så skal man kunne gå baglæns pr måned i grafen (perioden)": the chart a month at a time from 0.16.1 |
 | Bilregnskab, 2026-12-09, 16:18 | "Kan du udvide til at data hente længere tilbage?": how far is Admin's choice from 0.17.0, "Hent bagud" (half a year to five years), two years at first |
+| Bilregnskab, 2026-12-09, 16:41 | After 0.17.0 the months it added had temperature and fuel but no electric car ("Det virker til at noget mangler"): their spot prices waited, most likely on a 429 for DayAheadPrices, asked several times that day, and Elspotprices waited with it. From 0.17.1 each dataset fetches and waits on its own |
 | Target | Desktop PCs. Phones only have to work |
 | Platform | A new system of its own, in its own Proxmox container |
 | FamilyLog | The new system reads FamilyLog through an API. It can search, never post |
@@ -330,13 +331,17 @@ corrected car corrects the whole log. Each person has their own cars.
   temperature, up to the week the daily job still reaches; Energi Data Service's DayAheadPrices
   from 1 October 2025, when the day-ahead market went to quarters, and its Elspotprices by the hour
   before that, one question each (DayAheadPrices for the first half year was about 17,700 quarters),
-  made into Danish hours as the daily ones are, a row without a price left out, a 429's wait
+  each dataset on its own since 0.17.1, so a pause asked for DayAheadPrices, which DK live asks every
+  day, does not hold the older hours (in 0.17.0 one waited for the other), made into Danish hours as
+  the daily ones are, a row without a price left out, a 429's wait
   kept over a restart and shared with DK live's question for the same prices (`energy.block`),
   as either asking during the other's wait may prolong it; and the charges from the chosen tariff's
   rows, which the daily question brings from 400 days before the first day fetched (a row's
   ValidFrom can lie that far before a day it holds for), asked again at once when that reaches
   further back: the days without charges get them every turn, and whenever the daily job has new
-  rows. The elafgift then was not 2026's 0.8 øre: 76.1 øre per kWh in 2024 and 72 in 2025, before VAT. Only
+  rows; days the tariff has no prices for are said in its status and at the top of the page (a
+  company can have changed its tariff's code: Konstant Net's 245 C tariff has its code since
+  March 2026, the one before was another). The elafgift then was not 2026's 0.8 øre: 76.1 øre per kWh in 2024 and 72 in 2025, before VAT. Only
   what is missing is written, so a day logged as it happened keeps its figures (a logged day
   without its hours gets them). Yesterday's row is made for the daily job to finish, and the
   days of the last week it made get their weather at the daily job's next turn.

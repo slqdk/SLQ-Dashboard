@@ -239,19 +239,44 @@ def _ask_spot(quarters: bool, first: str, last: str, area: str) -> list[dict]:
     return spot_prices(source.fetch(DAY_AHEAD if quarters else ELSPOT, params=params, timeout=180.0).json().get("records") or [])
 
 
+def _segments(start: str, end: str) -> list[tuple[str, str, str]]:
+    """The datasets' stretches of `start` to `end`: DayAheadPrices' quarters from 1 October 2025,
+    and Elspotprices' hours before it."""
+    out = []
+    if end >= DAY_AHEAD_FROM:
+        out.append(("quarters", max(start, DAY_AHEAD_FROM), end))
+    if start < DAY_AHEAD_FROM:
+        out.append(("hours", start, min(end, _shift(DAY_AHEAD_FROM, -1))))
+    return out
+
+
+def _since(p: dict, kind: str) -> str | None:
+    """How far back a dataset's stretch has been fetched; 0.17.0 kept one day for both."""
+    if f"since_{kind}" in p:
+        return p[f"since_{kind}"]
+    old = p.get("since")
+    if not old:
+        return None
+    return max(old, DAY_AHEAD_FROM) if kind == "quarters" else old if old < DAY_AHEAD_FROM else None
+
+
 def _spot(held: dict) -> None:
-    """Newest first: DayAheadPrices back to its first day, then Elspotprices for what is older."""
+    """Each dataset on its own, newest first within it, so a pause asked for one does not hold
+    the other: DayAheadPrices is the one DK live asks every day."""
     area = settings.load().get("priceArea") or "DK1"
     start, end = held["start"], _shift(held["first"], -2)
-    upto = _upto(held, "spot", end)
-    while upto >= start:
-        quarters = upto >= DAY_AHEAD_FROM
-        first = max(start, DAY_AHEAD_FROM) if quarters else start
-        blocked = energy.blocked_until() / 1000
-        if quarters and blocked > time.time():          # DK live was told to wait: so is this
-            _record(held, "spot", False, f"Energi Data Service har bedt om en pause, prøver igen {_at(blocked)}",
-                    wait=blocked - time.time(), quiet=True)
-            return
+    p = dict(held["parts"].get("spot") or {})
+    waiting: list[tuple[float, str]] = []
+    for kind, first, last in _segments(start, end):
+        since = _since(p, kind)
+        upto = min(last, _shift(since, -1)) if since else last
+        if upto < first:
+            continue
+        quarters = kind == "quarters"
+        later = max(float(p.get(f"wait_{kind}") or 0.0), energy.blocked_until() / 1000 if quarters else 0.0)
+        if later > time.time():             # asked to wait, or DK live was: so is this
+            waiting.append((later, f"{_span([first, upto])}, venter på Energi Data Service til {_at(later)}"))
+            continue
         try:
             prices = _ask_spot(quarters, first, upto, area)
         except httpx.HTTPStatusError as exc:
@@ -260,21 +285,30 @@ def _spot(held: dict) -> None:
             until = time.time() + energy.stated_wait(exc) * 60.0
             if quarters:
                 energy.block(int(until * 1000))
-            _record(held, "spot", False, f"Energi Data Service har bedt om en pause (HTTP 429), prøver igen {_at(until)}",
-                    wait=until - time.time(), quiet=True, blocked=quarters)
-            return
+            p[f"wait_{kind}"] = until
+            waiting.append((until, f"{_span([first, upto])}: Energi Data Service har bedt om en pause (HTTP 429), "
+                                   f"prøver igen {_at(until)}"))
+            continue
         found = {day: hours for day, hours in sources.spot_days(prices).items() if first <= day <= upto}
         if not found:
-            _record(held, "spot", False, f"ingen priser i svaret, prøver igen {_at(time.time() + AFTER_FAILURE)}",
-                    wait=AFTER_FAILURE)
-            return
+            p[f"wait_{kind}"] = time.time() + AFTER_FAILURE
+            waiting.append((p[f"wait_{kind}"], f"{_span([first, upto])}: ingen priser i svaret, "
+                                               f"prøver igen {_at(p[f'wait_{kind}'])}"))
+            continue
         store.fill_spot(found, area)
-        held["parts"]["spot"] = {**(held["parts"].get("spot") or {}), "since": first}
+        p[f"since_{kind}"] = first
+        p.pop(f"wait_{kind}", None)
+        held["parts"]["spot"] = dict(p)     # what came is kept, whatever the other stretch does
         store.keep(KEY, held)
-        upto = _shift(first, -1)
+    held["parts"]["spot"] = p
     sources.soon("weather")                 # days of the last week, which the daily job gives their weather
-    _record(held, "spot", True, f"{_days(store.count_days(start, end, 'spot'))} i {area} {_span([start, end])}",
-            done=True, since=start)
+    count = f"{_days(store.count_days(start, end, 'spot'))} i {area}"
+    if waiting:
+        soonest = min(at for at, _ in waiting)
+        _record(held, "spot", False, f"{count}; mangler {'; '.join(text for _, text in waiting)}",
+                wait=max(0.0, soonest - time.time()), quiet=True)
+        return
+    _record(held, "spot", True, f"{count} {_span([start, end])}", done=True, since=start)
 
 
 # ---- petrol and diesel: the EU's Weekly Oil Bulletin ----
@@ -466,25 +500,32 @@ def charges() -> None:
     if not held.get("start") or not gln or tariff.get("key") != f"{gln}|{code}":
         return
     with _charging:
-        written = 0
-        for day in store.without_tariff(held["start"], _shift(store.today(), -2)):
+        start, end, name = held["start"], _shift(store.today(), -2), tariff.get("name", "")
+        for day in store.without_tariff(start, end):
             hours = sources.tariff_hours(tariff.get("rows") or [], day, gln, code)
             if hours:
-                store.fill_tariff(day, tariff.get("name", ""), hours)
-                written += 1
-        held_before = store.state(CHARGES)
-        if written or held_before is None:
-            total = int((held_before or {}).get("count") or 0) + written
+                store.fill_tariff(day, name, hours)
+        # Days still without charges: the rows have not come from as far back yet, or the tariff
+        # had no prices then (a company can have changed its tariff's code).
+        lacking, said = store.without_tariff(start, end), f"{_days(store.count_days(start, end, 'tariff'))} med {name}"
+        if lacking and (tariff.get("from") or "9999") <= sources.window():
+            ok, text = False, f"{said}; {_days(len(lacking))} uden, da tariffen ikke har priser {_span(lacking)}"
+        else:
+            ok, text = True, f"{said}; henter tariffen længere tilbage" if lacking else said
+        before = store.state(CHARGES) or {}
+        if (before.get("ok"), before.get("text")) != (ok, text):
             at = int(time.time() * 1000)
-            store.keep(CHARGES, {"ok": True, "text": f"{_days(total)} med {tariff.get('name', '')}", "at": at, "lastOk": at,
-                                 "count": total})
+            store.keep(CHARGES, {"ok": ok, "text": text, "at": at, "lastOk": at if ok else before.get("lastOk")})
 
 
 def job() -> None:
     held = _held()
     spot = held["parts"].get("spot") or {}
-    if spot.get("blocked") and not spot.get("done") and float(spot.get("next") or 0.0) > time.time():
-        energy.block(int(float(spot["next"]) * 1000))     # a 429's wait, kept over a restart, holds DK live too
+    until = float(spot.get("wait_quarters") or 0.0)
+    if spot.get("blocked"):                 # as 0.16.1 and 0.17.0 kept it
+        until = max(until, float(spot.get("next") or 0.0))
+    if not spot.get("done") and until > time.time():
+        energy.block(int(until * 1000))     # a 429's wait for the quarters, kept over a restart, holds DK live too
     for part, run in (("temp", _temp), ("spot", _spot), ("fuel", _fuel)):
         if not _due(held, part):
             continue
