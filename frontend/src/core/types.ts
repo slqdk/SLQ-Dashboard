@@ -359,6 +359,8 @@ export interface CarProfile {
   evHeatPump: boolean
   evLoss: number
   evFixed: number
+  /** The plug-in hybrid's id on the list, when it was chosen from it. */
+  hybridModel: string
   hybridName: string
   hybridKwh: number
   hybridBattery: number
@@ -383,6 +385,7 @@ export interface CarProfile {
   ev2HeatPump: boolean
   ev2Loss: number
   ev2Fixed: number
+  hybrid2Model: string
   hybrid2Name: string
   hybrid2Kwh: number
   hybrid2Battery: number
@@ -484,11 +487,14 @@ export interface CarLog {
   sources: CarSource[]
 }
 
-/** Open EV Data's electric cars, for the drop-down. */
+/** The drop-down's cars: Open EV Data's electric cars, and plug-in hybrids from the EU's figures
+ *  for the cars registered in Denmark (none until they are fetched). */
 export interface EvCatalogue {
   source: string
   updatedAt: string | null
   cars: { id: string; brand: string; model: string; year: number | null; battery: number; kwh: number }[]
+  hybrids: { id: string; brand: string; model: string; year: number | null; battery: number; kwh: number; fuel: FuelType; kmL: number }[]
+  hybridsSource: string | null
 }
 
 export interface CarOverview {

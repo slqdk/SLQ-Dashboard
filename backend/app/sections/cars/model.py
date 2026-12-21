@@ -73,6 +73,7 @@ DEFAULT_PROFILE: dict = {
     "evHeatPump": True,
     "evLoss": 10.0,         # % of the power from the meter that does not reach the battery
     "evFixed": 0.0,         # kr a year: owner tax, insurance, service and tyres
+    "hybridModel": "",      # its id on the list (tools/phev_catalogue.py), when chosen from it
     "hybridName": "Plugin-hybrid",
     "hybridKwh": 18.0,      # kWh/100 km on electricity in mild weather, at the battery
     "hybridBattery": 12.0,  # usable kWh
@@ -98,6 +99,7 @@ DEFAULT_PROFILE: dict = {
     "ev2HeatPump": False,
     "ev2Loss": 10.0,
     "ev2Fixed": 0.0,
+    "hybrid2Model": "",
     "hybrid2Name": "Plugin-hybrid",
     "hybrid2Kwh": 18.0,
     "hybrid2Battery": 12.0,
@@ -119,7 +121,8 @@ DEFAULT_PROFILE: dict = {
 }
 
 # key: (smallest, largest, kind); kind is "int", "float", "bool", "text" (a name, by length),
-# "id" (Open EV Data's, or none) or "fuel" (petrol or diesel)
+# "id" (Open EV Data's, or none), "pid" (a plug-in hybrid's on the list, or none) or "fuel"
+# (petrol or diesel)
 LIMITS: dict[str, tuple[float, float, str]] = {
     "chargerKw": (1, 22, "float"),
     "homeShare": (0, 100, "float"),
@@ -141,7 +144,8 @@ for _suffix, _group in (("", "primære"), ("2", "sekundære")):
                                  ("Fixed", (0, 200_000, "float"), "faste udgifter")):
         LIMITS[f"ev{_suffix}{_part}"] = _limit
         NAMES[f"ev{_suffix}{_part}"] = f"Den {_group} elbils {_what}"
-    for _part, _limit, _what in (("Name", (1, 40, "text"), "navn"), ("Kwh", (8, 40, "float"), "forbrug på el"),
+    for _part, _limit, _what in (("Name", (1, 40, "text"), "navn"), ("Model", (0, 80, "pid"), "model"),
+                                 ("Kwh", (8, 40, "float"), "forbrug på el"),
                                  ("Battery", (2, 60, "float"), "batteri"), ("HeatPump", (0, 1, "bool"), "varmepumpe"),
                                  ("Kw", (1, 22, "float"), "lader"), ("Loss", (0, 40, "float"), "ladetab"),
                                  ("Fuel", (0, 0, "fuel"), "brændstof"), ("KmL", (4, 50, "float"), "km/l"),
@@ -165,6 +169,7 @@ HYBRID = {1: "hybrid", 2: "hybrid2"}
 DAY_KM = {1: "kmDay", 2: "kmDay2"}
 UNSAFE_TEXT = re.compile(r"[\x00-\x1f\x7f<>]")
 MODEL_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+HYBRID_ID = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
 # The lines: each group's electric car, charged in the cheapest hours and on coming home,
 # and its fuel car. The electric car's line is its plug-in hybrid's when the group has one.
@@ -200,9 +205,10 @@ def clean_profile(patch: dict, held: dict | None = None) -> dict:
                 raise Invalid(f"{name} skal være benzin eller diesel.")
             out[key] = value
             continue
-        if kind in ("text", "id"):
+        if kind in ("text", "id", "pid"):
             text = str(value if value is not None else "").strip()
-            if kind == "id" and text and not MODEL_ID.match(text):
+            if kind == "id" and text and not MODEL_ID.match(text) or kind == "pid" and text and (
+                    len(text) > high or not HYBRID_ID.match(text)):
                 raise Invalid(f"{name} findes ikke på listen.")
             if kind == "text" and (not low <= len(text) <= high or UNSAFE_TEXT.search(text)):
                 raise Invalid(f"{name} skal være 1 til {high:g} tegn, uden < og >.")

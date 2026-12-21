@@ -456,12 +456,13 @@ check((await today('Primær bil').locator('.cars-tile').nth(1).textContent()).in
 // A plug-in hybrid in the secondary electric car's place.
 await openCars()
 check(await part('Primær bil', 'Elbil').locator('label:has-text("Ladetab")').count() === 1, 'each electric car has its own charging loss')
-await part('Sekundær bil', 'Elbil').locator('label:has-text("Plugin-hybrid i stedet for elbil") input').check()
+check(await page.locator('dialog.cars-dialog label:has-text("i stedet for elbil")').count() === 0, 'no tick box for a plug-in hybrid')
+await part('Sekundær bil', 'Elbil').locator('label:has-text("Mærke fra listen") select').selectOption({ label: 'Plugin-hybrid, egne tal' })
 const hybridPart = part('Sekundær bil', 'Plugin-hybrid')
 check(await hybridPart.locator('label:has-text("Bilens egen lader") input').inputValue() === '3.7'
-  && await hybridPart.locator('label:has-text("Mærke fra listen")').count() === 0
+  && await hybridPart.locator('label:has-text("Mærke fra listen") select').inputValue() === 'own:hybrid'
   && await page.isVisible('dialog.cars-dialog p.meta:has-text("En plugin-hybrid lader kun hjemme")'),
-  'the secondary electric car becomes a plug-in hybrid, with figures of its own and no list')
+  'the drop-down makes the secondary electric car a plug-in hybrid, with figures of its own')
 await hybridPart.locator('label:has-text("Navn") input').fill('Ford Kuga PHEV')
 await part('Sekundær bil', 'Kørsel').locator('label:has-text("Km om dagen") input').fill('100')
 await saveCars()
@@ -475,9 +476,9 @@ check(await page.locator('.cars-table th:text-is("Hybriden sparer")').count() ==
   && (await page.textContent('.cars-how')).includes('Plugin-hybrid: den lader hjemme hver nat'),
   'its tables say what the hybrid saves, how much it drove on power and both fuels\' prices, and the page says how it is counted')
 await openCars()
-await part('Sekundær bil', 'Plugin-hybrid').locator('label:has-text("Plugin-hybrid i stedet for elbil") input').uncheck()
+await part('Sekundær bil', 'Plugin-hybrid').locator('label:has-text("Mærke fra listen") select').selectOption({ label: 'Elbil, egne tal' })
 check(await part('Sekundær bil', 'Elbil').locator('label:has-text("Batteri") input').inputValue() === '72.5',
-  'back to the electric car, its own figures are still there')
+  'back to the electric car through the drop-down, its own figures are still there')
 await saveCars()
 await openCars()
 await part('Primær bil', 'Brændstofbil').locator('label:has-text("km/l") input').fill('99')

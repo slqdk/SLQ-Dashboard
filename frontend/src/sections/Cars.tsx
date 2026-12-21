@@ -596,7 +596,7 @@ type Form = Record<keyof CarProfile, string | boolean>
 type Field = { key: keyof CarProfile; label: string; step?: string; text?: boolean }
 
 const TEXT: (keyof CarProfile)[] = ['evName', 'evModel', 'fuelName', 'fuelType', 'ev2Name', 'ev2Model', 'fuel2Name', 'fuel2Type',
-  'hybridName', 'hybridFuel', 'hybrid2Name', 'hybrid2Fuel']
+  'hybridName', 'hybridModel', 'hybridFuel', 'hybrid2Name', 'hybrid2Model', 'hybrid2Fuel']
 const HOME: Field[] = [{ key: 'chargerKw', label: 'Ladeboks hjemme, kW', step: '0.1' }]
 const AWAY: Field[] = [
   { key: 'homeShare', label: 'Elbilerne ladet hjemme, %', step: '5' },
@@ -632,41 +632,83 @@ const asForm = (p: CarProfile): Form =>
 
 const byName = (a: string, b: string) => a.localeCompare(b, 'da')
 
-/** Brand, then model, from Open EV Data's list: choosing one fills in the car's name, its
- *  consumption and its battery, which stay the person's to correct. */
-function EvPicker({ prefix, form, catalogue, onPick }: {
+type ListedEv = EvCatalogue['cars'][number]
+type ListedHybrid = EvCatalogue['hybrids'][number]
+/** The drop-down's choices for a car that is not on the list, which say what kind it is. */
+const OWN_EV = 'own:ev'
+const OWN_HYBRID = 'own:hybrid'
+
+/** Brand, then model, from one list of electric cars and plug-in hybrids: what is chosen decides
+ *  which the group's electric car is (Søren: no tick box, the drop-down knows), and fills in its
+ *  figures, which stay the person's to correct. A car not on the list is "Elbil, egne tal" or
+ *  "Plugin-hybrid, egne tal", at the end of the brands. */
+function EvPicker({ prefix, form, catalogue, onPick, onOwn }: {
   prefix: 'ev' | 'ev2'; form: Form; catalogue: EvCatalogue | null
-  onPick: (car: EvCatalogue['cars'][number]) => void
+  onPick: (car: ListedEv | ListedHybrid, hybrid: boolean) => void
+  onOwn: (hybrid: boolean) => void
 }) {
-  const id = String(form[`${prefix}Model`])
-  const chosen = catalogue?.cars.find((c) => c.id === id)
-  // The brand being looked through; until one is, the chosen car's.
+  const hybrid = Boolean(form[`${prefix}Hybrid`])
+  const modelKey: keyof CarProfile = hybrid ? (prefix === 'ev' ? 'hybridModel' : 'hybrid2Model') : prefix === 'ev' ? 'evModel' : 'ev2Model'
+  const id = String(form[modelKey])
+  const chosen: ListedEv | ListedHybrid | undefined = hybrid
+    ? catalogue?.hybrids.find((c) => c.id === id)
+    : catalogue?.cars.find((c) => c.id === id)
+  // The brand being looked through; until one is, the chosen car's, or what kind of car it is.
   const [browsing, setBrowsing] = useState<string | null>(null)
-  useEffect(() => setBrowsing(null), [id])
-  const brand = browsing ?? chosen?.brand ?? ''
-  const brands = useMemo(() => [...new Set((catalogue?.cars ?? []).map((c) => c.brand))].sort(byName), [catalogue])
-  const models = (catalogue?.cars ?? []).filter((c) => c.brand === brand)
+  useEffect(() => setBrowsing(null), [id, hybrid])
+  const own = hybrid ? OWN_HYBRID : OWN_EV
+  const brand = browsing ?? chosen?.brand ?? own
+  const listed = !brand.startsWith('own:')
+  const brands = useMemo(() => [...new Set([...(catalogue?.cars ?? []), ...(catalogue?.hybrids ?? [])].map((c) => c.brand))].sort(byName),
+    [catalogue])
+  const evs = listed ? (catalogue?.cars ?? []).filter((c) => c.brand === brand) : []
+  const hybrids = listed ? (catalogue?.hybrids ?? []).filter((c) => c.brand === brand) : []
+  const year = (c: { year: number | null }) => (c.year ? ` (${c.year})` : '')
+  const choose = (value: string) => {
+    if (value === OWN_EV || value === OWN_HYBRID) {
+      setBrowsing(null)
+      onOwn(value === OWN_HYBRID)
+    } else setBrowsing(value)
+  }
+  const pickModel = (value: string) => {
+    const ev = evs.find((c) => c.id === value)
+    if (ev) return onPick(ev, false)
+    const plugIn = hybrids.find((c) => c.id === value)
+    if (plugIn) onPick(plugIn, true)
+  }
   return (
     <div className="cars-picker">
       <label>Mærke fra listen
-        <select value={brand} disabled={!catalogue} onChange={(e) => setBrowsing(e.target.value)}>
-          <option value="">{catalogue ? 'Vælg mærke' : 'Listen hentes'}</option>
+        <select value={brand} onChange={(e) => choose(e.target.value)}>
+          {!catalogue && <option value="" disabled>Listen hentes</option>}
           {brands.map((b) => <option key={b} value={b}>{b}</option>)}
+          <optgroup label="Ikke på listen">
+            <option value={OWN_EV}>Elbil, egne tal</option>
+            <option value={OWN_HYBRID}>Plugin-hybrid, egne tal</option>
+          </optgroup>
         </select>
       </label>
       <label>Model
-        <select value={chosen?.brand === brand ? chosen.id : ''} disabled={!brand}
-          onChange={(e) => { const car = models.find((c) => c.id === e.target.value); if (car) onPick(car) }}>
-          <option value="">{brand ? 'Vælg model' : 'Vælg et mærke først'}</option>
-          {models.map((c) => (
-            <option key={c.id} value={c.id}>{c.model}{c.year ? ` (${c.year})` : ''}, {one(c.battery)} kWh, {one(c.kwh)} kWh/100 km</option>
-          ))}
+        <select value={chosen?.brand === brand ? chosen.id : ''} disabled={!listed} onChange={(e) => pickModel(e.target.value)}>
+          <option value="">{listed ? 'Vælg model' : 'Egne tal herunder'}</option>
+          {!!evs.length && (
+            <optgroup label="Elbiler">
+              {evs.map((c) => <option key={c.id} value={c.id}>{c.model}{year(c)}, {one(c.battery)} kWh, {one(c.kwh)} kWh/100 km</option>)}
+            </optgroup>
+          )}
+          {!!hybrids.length && (
+            <optgroup label="Plugin-hybrider">
+              {hybrids.map((c) => <option key={c.id} value={c.id}>{c.model}{year(c)}, {one(c.battery)} kWh, {one(c.kmL)} km/l</option>)}
+            </optgroup>
+          )}
         </select>
       </label>
       <p className="meta">
-        {chosen
-          ? 'Fra Open EV Data: forbruget er et gennemsnit fra virkelig kørsel. Ret tallene, hvis du kender bilens egne.'
-          : 'Eller skriv bilens egne tal herunder.'}
+        {!chosen
+          ? `Skriv ${hybrid ? 'plugin-hybridens' : 'elbilens'} egne tal herunder, eller vælg den på listen.`
+          : hybrid
+            ? 'Fra EU\'s WLTP-tal for biler indregistreret i Danmark, regnet om. Ret tallene, hvis du kender bilens egne.'
+            : 'Fra Open EV Data: forbruget er et gennemsnit fra virkelig kørsel. Ret tallene, hvis du kender bilens egne.'}
       </p>
     </div>
   )
@@ -707,10 +749,11 @@ function OnPage({ name, form, set }: { name: keyof CarProfile; form: Form; set: 
 }
 
 /** One group in the form: its km a day, its electric car or plug-in hybrid, and its fuel car. */
-function GroupFields({ n, form, set, catalogue, onPick }: {
+function GroupFields({ n, form, set, catalogue, onPick, onOwn }: {
   n: 1 | 2; form: Form; catalogue: EvCatalogue | null
   set: (key: keyof CarProfile, value: string | boolean) => void
-  onPick: (prefix: 'ev' | 'ev2') => (car: EvCatalogue['cars'][number]) => void
+  onPick: (prefix: 'ev' | 'ev2') => (car: ListedEv | ListedHybrid, hybrid: boolean) => void
+  onOwn: (prefix: 'ev' | 'ev2') => (hybrid: boolean) => void
 }) {
   const ev = n === 1 ? 'ev' : 'ev2'
   const hybrid = n === 1 ? 'hybrid' : 'hybrid2'
@@ -734,10 +777,7 @@ function GroupFields({ n, form, set, catalogue, onPick }: {
           <OnPage name={`${ev}On`} form={form} set={set} />
           {evOn && (
             <>
-              <label className="check">
-                <input type="checkbox" checked={isHybrid} onChange={(e) => set(`${ev}Hybrid`, e.target.checked)} />
-                Plugin-hybrid i stedet for elbil
-              </label>
+              <EvPicker prefix={ev} form={form} catalogue={catalogue} onPick={onPick(ev)} onOwn={onOwn(ev)} />
               {isHybrid ? (
                 <>
                   <Fields fields={hybridPower(hybrid)} form={form} set={set} />
@@ -752,7 +792,6 @@ function GroupFields({ n, form, set, catalogue, onPick }: {
                 </>
               ) : (
                 <>
-                  <EvPicker prefix={ev} form={form} catalogue={catalogue} onPick={onPick(ev)} />
                   <Fields fields={electric(ev)} form={form} set={set} />
                   <HeatPump name={`${ev}HeatPump`} form={form} set={set} />
                 </>
@@ -801,7 +840,7 @@ function CarDialog({ log, catalogue, onSaved, onClose }: {
    *  still called after its fuel is called after the new one. */
   const set = (key: keyof CarProfile, value: string | boolean) => {
     const next = { ...form, [key]: value }
-    for (const prefix of ['ev', 'ev2'] as const) {
+    for (const prefix of ['ev', 'ev2', 'hybrid', 'hybrid2'] as const) {
       if (key === `${prefix}Kwh` || key === `${prefix}Battery`) next[`${prefix}Model`] = ''
     }
     for (const prefix of ['fuel', 'fuel2'] as const) {
@@ -810,9 +849,17 @@ function CarDialog({ log, catalogue, onSaved, onClose }: {
     }
     setForm(next)
   }
-  const pick = (prefix: 'ev' | 'ev2') => (car: EvCatalogue['cars'][number]) =>
-    setForm({ ...form, [`${prefix}Model`]: car.id, [`${prefix}Name`]: shorten(`${car.brand} ${car.model}`, 40),
-      [`${prefix}Kwh`]: String(car.kwh), [`${prefix}Battery`]: String(car.battery) })
+  /** A car chosen from the list: an electric car's figures, or a plug-in hybrid's, which makes
+   *  the group's electric car its plug-in hybrid. The other kind's figures are kept. */
+  const pick = (prefix: 'ev' | 'ev2') => (car: ListedEv | ListedHybrid, hybrid: boolean) => {
+    const into = hybrid ? (prefix === 'ev' ? 'hybrid' : 'hybrid2') : prefix
+    const extra = 'fuel' in car ? { [`${into}Fuel`]: car.fuel, [`${into}KmL`]: String(car.kmL) } : {}
+    setForm({ ...form, [`${prefix}Hybrid`]: hybrid, [`${into}Model`]: car.id, [`${into}Name`]: shorten(`${car.brand} ${car.model}`, 40),
+      [`${into}Kwh`]: String(car.kwh), [`${into}Battery`]: String(car.battery), ...extra })
+  }
+  /** A car not on the list: its kind, with the figures it had. */
+  const own = (prefix: 'ev' | 'ev2') => (hybrid: boolean) =>
+    setForm({ ...form, [`${prefix}Hybrid`]: hybrid, [hybrid ? (prefix === 'ev' ? 'hybridModel' : 'hybrid2Model') : `${prefix}Model`]: '' })
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -849,7 +896,7 @@ function CarDialog({ log, catalogue, onSaved, onClose }: {
       <form className="cars-form" onSubmit={save} noValidate>
         <div className="cars-groups">
           {([1, 2] as const).map((n) => (
-            <GroupFields key={n} n={n} form={form} set={set} catalogue={catalogue} onPick={pick} />
+            <GroupFields key={n} n={n} form={form} set={set} catalogue={catalogue} onPick={pick} onOwn={own} />
           ))}
         </div>
         <fieldset>

@@ -289,6 +289,13 @@ def test_saved_cars_keep_their_loss_and_their_km_as_km_a_day(client):
     assert client.put("/api/s/cars/profile", json={"ev2Hybrid": True}).json()["profile"]["kmDay"] == 50.0
 
 
+def test_a_plug_in_hybrid_from_the_list_keeps_its_id_and_no_tick_box_is_needed():
+    from app.sections.cars import model
+    cars = model.clean_profile({"ev2Hybrid": True, "hybrid2Model": "ford-kuga-phev", "hybrid2Kwh": 19.5})
+    assert (cars["ev2Hybrid"], cars["hybrid2Model"], cars["hybrid2Kwh"]) == (True, "ford-kuga-phev", 19.5)
+    assert model.clean_profile({"hybrid2Model": ""})["hybrid2Model"] == ""
+
+
 @pytest.mark.parametrize("patch", [{"chargeLoss": 10.0}, {"km": 15000}, {"km2": 10000, "evName": "Elbil"}])
 def test_a_page_from_before_0_18_is_asked_to_reload_and_the_cars_are_kept(patch):
     from app.sections.cars import model
@@ -316,6 +323,8 @@ def test_a_page_from_before_0_18_is_asked_to_reload_and_the_cars_are_kept(patch)
     ({"hybrid2Fuel": "el"}, "Den sekundære plugin-hybrids brændstof skal være benzin eller diesel."),
     ({"hybrid2Kw": 0}, "Den sekundære plugin-hybrids lader skal være mellem 1 og 22."),
     ({"hybridName": ""}, "Den primære plugin-hybrids navn skal være 1 til 40 tegn, uden < og >."),
+    ({"hybridModel": "../../etc"}, "Den primære plugin-hybrids model findes ikke på listen."),
+    ({"hybrid2Model": "Kuga PHEV"}, "Den sekundære plugin-hybrids model findes ikke på listen."),
     ({"evBattery": None}, "Den primære elbils batteri skal være et tal."),     # what the browser makes of letters
     ({"fuelKmL": 99}, "Den primære brændstofbils km/l skal være mellem 4 og 50."),
 ])
@@ -638,6 +647,7 @@ def test_the_overview_shows_the_newest_day_and_asks_no_one(client, monkeypatch):
 def test_the_list_of_electric_cars_comes_from_open_ev_data(client):
     found = client.get("/api/s/cars/evs").json()
     assert found["source"].startswith("Open EV Data") and len(found["cars"]) > 700
+    assert isinstance(found["hybrids"], list) and "hybridsSource" in found          # plug-in hybrids, when fetched
     assert all(8 <= c["kwh"] <= 40 and 10 <= c["battery"] <= 200 and c["brand"] and c["model"] for c in found["cars"])
     skoda = {c["model"] for c in found["cars"] if c["brand"] == "Skoda"}
     assert "Enyaq 85x" in skoda, "a common car in Denmark is on the list"

@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS car_state (
 """
 
 CATALOGUE = Path(__file__).with_name("evs.json")
+HYBRIDS = Path(__file__).with_name("phevs.json")
 
 
 def migrate_1(con) -> None:
@@ -400,8 +401,12 @@ def overview(me: dict) -> dict:
 
 @lru_cache(maxsize=1)
 def catalogue() -> dict:
-    """Open EV Data's electric cars, for the drop-down (tools/ev_catalogue.py makes the file)."""
-    return json.loads(CATALOGUE.read_text(encoding="utf-8"))
+    """The drop-down's cars: Open EV Data's electric cars (tools/ev_catalogue.py makes the file),
+    and the plug-in hybrids from the EU's figures for the cars registered in Denmark
+    (tools/phev_catalogue.py), none until that file is there."""
+    cars = json.loads(CATALOGUE.read_text(encoding="utf-8"))
+    hybrids = json.loads(HYBRIDS.read_text(encoding="utf-8")) if HYBRIDS.exists() else {}
+    return {**cars, "hybrids": hybrids.get("cars", []), "hybridsSource": hybrids.get("source")}
 
 
 def setup_status() -> dict:
