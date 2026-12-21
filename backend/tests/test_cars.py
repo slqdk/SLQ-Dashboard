@@ -647,7 +647,13 @@ def test_the_overview_shows_the_newest_day_and_asks_no_one(client, monkeypatch):
 def test_the_list_of_electric_cars_comes_from_open_ev_data(client):
     found = client.get("/api/s/cars/evs").json()
     assert found["source"].startswith("Open EV Data") and len(found["cars"]) > 700
-    assert isinstance(found["hybrids"], list) and "hybridsSource" in found          # plug-in hybrids, when fetched
+    from app.sections.cars import model
+    assert found["hybridsSource"] and found["hybrids"]                               # the plug-in hybrids beside them
+    bmw = [c for c in found["hybrids"] if c["brand"] == "BMW" and c["model"].startswith("225xe")]
+    assert [c["years"] for c in bmw] == ["2019-2021", "2016-2019"]
+    assert all(2 <= c["battery"] <= 60 and 8 <= c["kwh"] <= 40 and 4 <= c["kmL"] <= 50 and 1 <= c["kw"] <= 22
+               and c["fuel"] in ("petrol", "diesel") and c["sources"] and model.HYBRID_ID.match(c["id"])
+               for c in found["hybrids"])
     assert all(8 <= c["kwh"] <= 40 and 10 <= c["battery"] <= 200 and c["brand"] and c["model"] for c in found["cars"])
     skoda = {c["model"] for c in found["cars"] if c["brand"] == "Skoda"}
     assert "Enyaq 85x" in skoda, "a common car in Denmark is on the list"
@@ -693,6 +699,33 @@ def _catalogue_tool():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def _hybrid_tool():
+    import importlib.util
+    from pathlib import Path
+    path = Path(__file__).resolve().parents[2] / "tools" / "phev_catalogue.py"
+    spec = importlib.util.spec_from_file_location("phev_catalogue", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_a_plug_in_hybrids_figures_are_worked_out_from_its_makers_wltp_figures():
+    """BMW 225xe, 2019-2021: 8.8 kWh to use, 54 km on power and 35 g CO2/km weighted."""
+    tool = _hybrid_tool()
+    assert tool.utility_factor(50) == pytest.approx(0.7546, abs=1e-4)            # WLTP's 75 % at 50 km
+    assert tool.utility_factor(54) == pytest.approx(0.7756, abs=1e-4)
+    litres = 35 / (22.78 * (1 - tool.utility_factor(54)))
+    assert tool.km_per_litre(35, 54, "petrol") == pytest.approx(100 / litres) and litres == pytest.approx(6.85, abs=0.01)
+    assert tool.km_per_litre(35, 54, "diesel") > tool.km_per_litre(35, 54, "petrol")   # more CO2 in a litre of diesel
+    out = {c["id"]: c for c in tool.convert(tool.CARS)["cars"]}
+    newer, older = out["bmw-225xe-active-tourer-2019"], out["bmw-225xe-active-tourer-2016"]
+    assert (newer["battery"], newer["kwh"], newer["kmL"], newer["kw"]) == (8.8, 16.3, 14.6, 3.7)
+    assert (older["battery"], older["kwh"], older["kmL"]) == (5.8, 16.3, 14.6)        # the same car, a smaller battery
+    import json as _json
+    from app.sections.cars import store
+    assert _json.loads(store.HYBRIDS.read_text(encoding="utf-8")) == tool.convert(tool.CARS), "phevs.json is the tool's"
 
 
 def test_the_catalogue_keeps_cars_with_both_figures_and_drops_names_that_were_lost():

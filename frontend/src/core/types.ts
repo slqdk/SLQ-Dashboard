@@ -493,7 +493,11 @@ export interface EvCatalogue {
   source: string
   updatedAt: string | null
   cars: { id: string; brand: string; model: string; year: number | null; battery: number; kwh: number }[]
-  hybrids: { id: string; brand: string; model: string; year: number | null; battery: number; kwh: number; fuel: FuelType; kmL: number }[]
+  /** Each with its model years ("2019-2021"), its own charger in kW, where its figures are from in words and links. */
+  hybrids: {
+    id: string; brand: string; model: string; year: number | null; battery: number; kwh: number; fuel: FuelType; kmL: number
+    years?: string; kw?: number; note?: string; sources?: string[]
+  }[]
   hybridsSource: string | null
 }
 

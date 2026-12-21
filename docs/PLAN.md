@@ -29,6 +29,7 @@ Last updated 2026-12-21. Read this before changing anything.
 | Bilregnskab, 2026-12-21, 06:01 | "Har vi glemt at tænke over ladetabet, når man overfører energi?": it was in, 10 % for both electric cars on top of the battery's kWh. From 0.18.0 each car has its own, counted as ADAC counts it, a share of the power from the grid. And "en plugin hybrid ind som elbil", charged with "elprisen til hjemmeopladning i de billigste timer efter kl 17 og inden kl 06 næste morgen" |
 | Bilregnskab, 2026-12-21, 06:18 | "justere længden en primær bil kører om dagen, og det samme ved sekundær bilen. Sekundær bilen skal standard stå til 50km. primær bil til 100 km". Asked whether it replaces km a year or comes beside it, he chose to replace it: the year is 365 such days, and saved km a year became km a day |
 | Bilregnskab, 2026-12-21, 06:57 | "Jeg vil have en dropdown ligesom med elbilerne... Det skal være den samme dropdown som elbilerne... så der ikke er et flueben til hybrid, men hybriderne er en del af den samme dropdown.. så skal programmet selv finde ud af at det er en plugin hybrid". From 0.18.1 the drop-down decides the kind, and the tick box is gone. Open EV Data has no plug-in hybrids, so the list's are to come from the EU's figures for the cars registered in Denmark, which could not be fetched that morning (see Open) |
+| Bilregnskab, 2026-12-21, 07:34 | "Det er en BMW 225xe Jeg bl.a ønsker at teste som hybrid": the list's plug-in hybrids begin with it, written in from BMW's own figures (0.18.2), before the EU's figures can be read |
 | Target | Desktop PCs. Phones only have to work |
 | Platform | A new system of its own, in its own Proxmox container |
 | FamilyLog | The new system reads FamilyLog through an API. It can search, never post |
@@ -342,8 +343,17 @@ corrected car corrects the whole log. Each person has their own cars.
   "Ikke på listen" at the end of the brands has "Elbil, egne tal" and "Plugin-hybrid, egne tal" for a
   car that is not there. The model list groups a brand's cars as Elbiler and Plugin-hybrider; a
   plug-in hybrid chosen from it is kept by its id (`hybridModel`, `hybrid2Model`), and a figure typed
-  over it lets go of it, as for an electric car. Open EV Data has no plug-in hybrids; the list's
-  are to come from `phevs.json` (Open, below), and until then the catalogue serves none. It charges only at home, every night, in the cheapest hours from 17:00 to 06:00 (an
+  over it lets go of it, as for an electric car. Open EV Data has no plug-in hybrids; the list's are
+  `phevs.json`, made by `tools/phev_catalogue.py` from the makers' figures written into it, each car
+  with where they were read, which the page links (since 0.18.2: the BMW 225xe Active Tourer of
+  2016–2019 and of 2019–2021, which Søren wants to try). Choosing one fills in its usable battery,
+  its kWh per 100 km (that battery over WLTP's electric range), petrol or diesel, its km/l once the
+  battery is used and its own charger. For the 225xe of 2019–2021 BMW gives 8.8 kWh to use, 54 km
+  WLTP, 35 g CO2/km and 14.5 kWh/100 km weighted, and 3.7 kW: 16.3 kWh/100 km at the battery, and
+  the weighted 14.5 over WLTP's utility factor at 54 km (0.776) is 18.7 from the mains, 16.1 at the
+  battery with 14 % lost, so the two agree; 6.85 l/100 km, 14.6 km/l, once the battery is used.
+  BMW gave the 225xe of 2016–2019 (7.6 kWh, 5.8 to use, 2.2 hours at 3.7 kW) only NEDC figures, so
+  it has the later car's consumption: the same car and motor, a smaller battery. It charges only at home, every night, in the cheapest hours from 17:00 to 06:00 (an
   electric car until 07:00, as before), at its own charger's pace or the charger at home's,
   whichever is lower: most charge at 3.3 to 3.7 kW, so they take more hours and more of the dearer
   ones. Of the group's km a day it drives its range on power that day and the rest on its fuel, at
@@ -562,14 +572,17 @@ are asked for by the hour because Yahoo's daily series is nearly empty for some 
 One of his 11 holdings is unknown to Yahoo and shows as "uden kurs". Holdings are as
 fresh as the last import.
 
-### Plug-in hybrids on the list (needs EEA's data service)
-The source is the EU's CO2 monitoring of new cars (Regulation (EU) 2019/631), as the EEA
+### More plug-in hybrids on the list (needs EEA's data service)
+`tools/phev_catalogue.py` has the makers' figures written in, car by car, and works out the rest
+(the utility factor and the Commission's factors are in it, tested). For the other plug-in hybrids
+Danes drive, the EEA's data are to be read into the same tool, keeping the cars written in. The
+source is the EU's CO2 monitoring of new cars (Regulation (EU) 2019/631), as the EEA
 publishes it: every new car registered in each country, with make, commercial name, fuel type
 and fuel mode (`Fm` = P for a plug-in hybrid), WLTP electric range, electric energy consumption
 and CO2. CC BY 4.0, copyright DG CLIMA (the 2023 final data's record). For Denmark, 2021 to 2024,
 it has the plug-in hybrids Danes bought, so `tools/phev_catalogue.py` is to read `MS = 'DK'` and
 `Fm = 'P'` from its SQL endpoint (discodata, e.g. `[CO2Emission].[latest].[co2cars_2023Fv28]`),
-group by make and commercial name, and write `phevs.json`, credited on the page.
+group by make and commercial name, and add them to `phevs.json`, credited on the page.
 - The certificate of conformity has one electric energy consumption for a plug-in hybrid,
   EC_AC,weighted: weighted by WLTP's utility factor, from the mains (the Commission's report on the
   OBFCM data, COM(2024) 122, Annex C). So the kWh per 100 km on power is that divided by the utility

@@ -362,7 +362,8 @@ check(await page.locator('.cars-table th:text-is("Elbilen sparer")').count() ===
   `the totals and the log day by day say what the electric car saved, each group in its own half: ${JSON.stringify(carHalves)}`)
 check((await page.textContent('.cars-how')).includes('Eksempel Net A/S, Nettarif C'), 'the power price says which tariff it has')
 check(await page.locator('.cars-how a[href="https://github.com/KilowattApp/open-ev-data"]').count() === 1, 'the list of electric cars names where it is from')
-check(await page.locator('.cars-how a[href^="https://www.adac.de/"]').count() === 1 && (await page.textContent('.cars-how')).includes('5,1–7,0 %'),
+check(await page.locator('.cars-how a[href*="adac.de/rund-ums-fahrzeug/elektromobilitaet/laden/ladeverluste"]').count() === 1
+  && (await page.textContent('.cars-how')).includes('5,1–7,0 %'),
   'the charging loss says what ADAC measured, with its address')
 // The half year before the log began, fetched once when the app first ran.
 const backText = await page.textContent('.section-head')
@@ -420,7 +421,7 @@ check(await tileName('Sekundær bil', 0) === 'Skoda Enyaq 85x' && await page.loc
 await openCars()
 await second.locator('label:has-text("Forbrug") input').fill('19')
 check(await models.inputValue() === '', 'a figure of one\'s own lets go of the list\'s car')
-await second.locator('label:has-text("Batteri") input').fill('72.5')       // between the arrows' steps
+await second.locator('label:has-text("Batteri,") input').fill('72.5')       // between the arrows' steps
 const fuel = part('Primær bil', 'Brændstofbil')
 const petrolCost = await tileCost('Primær bil', 1)
 await fuel.locator('label:has-text("Brændstof") select').selectOption('diesel')
@@ -442,7 +443,7 @@ const fuelTile = await today('Primær bil').locator('.cars-tile').nth(1).textCon
 check(fuelTile.includes('Diesel ') && await tileName('Primær bil', 1) === 'Volvo CX60 2.0' && await tileCost('Primær bil', 1) !== petrolCost,
   `the primary fuel car runs on diesel and goes by its name, and the log follows: ${await tileCost('Primær bil', 1)}`)
 await openCars()
-check(await part('Sekundær bil', 'Elbil').locator('label:has-text("Batteri") input').inputValue() === '72.5', 'a figure between the arrows\' steps was saved')
+check(await part('Sekundær bil', 'Elbil').locator('label:has-text("Batteri,") input').inputValue() === '72.5', 'a figure between the arrows\' steps was saved')
 const farther = await tileCost('Primær bil', 1)
 await part('Primær bil', 'Kørsel').locator('label:has-text("Km om dagen") input').fill('20')
 await saveCars()
@@ -457,27 +458,39 @@ check((await today('Primær bil').locator('.cars-tile').nth(1).textContent()).in
 await openCars()
 check(await part('Primær bil', 'Elbil').locator('label:has-text("Ladetab")').count() === 1, 'each electric car has its own charging loss')
 check(await page.locator('dialog.cars-dialog label:has-text("i stedet for elbil")').count() === 0, 'no tick box for a plug-in hybrid')
-await part('Sekundær bil', 'Elbil').locator('label:has-text("Mærke fra listen") select').selectOption({ label: 'Plugin-hybrid, egne tal' })
+await part('Sekundær bil', 'Elbil').locator('label:has-text("Mærke fra listen") select').selectOption('BMW')
+const listedModels = part('Sekundær bil', 'Elbil').locator('label:has-text("Model") select')
+check(await listedModels.locator('optgroup[label="Elbiler"] option').count() > 5
+  && await listedModels.locator('optgroup[label="Plugin-hybrider"] option').count() === 2,
+  'a brand\'s electric cars and plug-in hybrids are in one model list, each in its group')
+await listedModels.selectOption(await listedModels.locator('optgroup[label="Plugin-hybrider"] option', { hasText: '225xe Active Tourer (2016–2019)' }).getAttribute('value'))
 const hybridPart = part('Sekundær bil', 'Plugin-hybrid')
-check(await hybridPart.locator('label:has-text("Bilens egen lader") input').inputValue() === '3.7'
-  && await hybridPart.locator('label:has-text("Mærke fra listen") select').inputValue() === 'own:hybrid'
+check(await hybridPart.locator('label:has-text("Batteri,") input').inputValue() === '5.8'
+  && await hybridPart.locator('label:has-text("Bilens egen lader") input').inputValue() === '3.7'
+  && await hybridPart.locator('label:has-text("km/l") input').inputValue() === '14.6'
+  && await hybridPart.locator('label:has-text("Navn") input').inputValue() === 'BMW 225xe Active Tourer'
+  && await page.isVisible('dialog.cars-dialog p.meta:has-text("BMW\'s tal for 2016–2019")')
   && await page.isVisible('dialog.cars-dialog p.meta:has-text("En plugin-hybrid lader kun hjemme")'),
-  'the drop-down makes the secondary electric car a plug-in hybrid, with figures of its own')
-await hybridPart.locator('label:has-text("Navn") input').fill('Ford Kuga PHEV')
+  'choosing the BMW 225xe in the same drop-down makes the secondary electric car a plug-in hybrid, with its figures')
 await part('Sekundær bil', 'Kørsel').locator('label:has-text("Km om dagen") input').fill('100')
 await saveCars()
 const hybridTile = await today('Sekundær bil').locator('.cars-tile').nth(0).textContent()
-check(await tileName('Sekundær bil', 0) === 'Ford Kuga PHEV' && /\d+ af dagens 100 km på el, ladet hjemme i de billigste timer kl\. 17.{1,3}6,/.test(hybridTile)
+check(await tileName('Sekundær bil', 0) === 'BMW 225xe Active Tourer' && /\d+ af dagens 100 km på el, ladet hjemme i de billigste timer kl\. 17.{1,3}6,/.test(hybridTile)
   && /Benzin \d+ kr: resten/.test(hybridTile),
   `the plug-in hybrid drives part of the day on power and the rest on petrol: ${hybridTile}`)
 const secondDays = page.locator('.cars-days').nth(1)
 check(await page.locator('.cars-table th:text-is("Hybriden sparer")').count() === 2 && await secondDays.locator('th:text-is("På el")').count() === 1
   && await secondDays.locator('th:text-is("Benzin kr/l")').count() === 1 && await secondDays.locator('th:text-is("Diesel kr/l")').count() === 1
-  && (await page.textContent('.cars-how')).includes('Plugin-hybrid: den lader hjemme hver nat'),
+  && (await page.textContent('.cars-how')).includes('Plugin-hybrid: den lader hjemme hver nat')
+  && (await page.textContent('.cars-how')).includes('Plugin-hybriderne på listen er skrevet ind fra producenternes egne tal'),
   'its tables say what the hybrid saves, how much it drove on power and both fuels\' prices, and the page says how it is counted')
 await openCars()
+await part('Sekundær bil', 'Plugin-hybrid').locator('label:has-text("Mærke fra listen") select').selectOption({ label: 'Plugin-hybrid, egne tal' })
+check(await part('Sekundær bil', 'Plugin-hybrid').locator('label:has-text("Model") select').inputValue() === ''
+  && await part('Sekundær bil', 'Plugin-hybrid').locator('label:has-text("Batteri,") input').inputValue() === '5.8',
+  '"Plugin-hybrid, egne tal" lets go of the list and keeps the figures')
 await part('Sekundær bil', 'Plugin-hybrid').locator('label:has-text("Mærke fra listen") select').selectOption({ label: 'Elbil, egne tal' })
-check(await part('Sekundær bil', 'Elbil').locator('label:has-text("Batteri") input').inputValue() === '72.5',
+check(await part('Sekundær bil', 'Elbil').locator('label:has-text("Batteri,") input').inputValue() === '72.5',
   'back to the electric car through the drop-down, its own figures are still there')
 await saveCars()
 await openCars()

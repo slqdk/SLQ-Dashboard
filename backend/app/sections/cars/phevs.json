@@ -1,0 +1,38 @@
+{
+ "source": "Producenternes egne tal, skrevet ind i tools/phev_catalogue.py",
+ "cars": [
+  {
+   "id": "bmw-225xe-active-tourer-2019",
+   "brand": "BMW",
+   "model": "225xe Active Tourer",
+   "year": 2021,
+   "years": "2019-2021",
+   "battery": 8.8,
+   "kwh": 16.3,
+   "fuel": "petrol",
+   "kmL": 14.6,
+   "kw": 3.7,
+   "note": "BMW's tal for 2019–2021 med 10,0 kWh-batteriet (8,8 kWh at bruge): 54 km på el efter WLTP og 35 g CO2/km vægtet; benzinen med tomt batteri er regnet ud fra dem.",
+   "sources": [
+    "https://press.bmwgroup.com/global/article/attachment/T0299792EN/436732",
+    "https://www.adac.de/rund-ums-fahrzeug/autokatalog/marken-modelle/bmw/2er-reihe-active-gran-tourer/f45-f46-facelift/315811/"
+   ]
+  },
+  {
+   "id": "bmw-225xe-active-tourer-2016",
+   "brand": "BMW",
+   "model": "225xe Active Tourer",
+   "year": 2019,
+   "years": "2016-2019",
+   "battery": 5.8,
+   "kwh": 16.3,
+   "fuel": "petrol",
+   "kmL": 14.6,
+   "kw": 3.7,
+   "note": "BMW's tal for 2016–2019 med 7,6 kWh-batteriet (5,8 kWh at bruge); forbruget er 2019-udgavens, samme bil og motor, da BMW kun gav NEDC-tal for denne.",
+   "sources": [
+    "https://www.press.bmwgroup.com/asia/article/attachment/T0274617EN/394439"
+   ]
+  }
+ ]
+}

@@ -663,7 +663,7 @@ function EvPicker({ prefix, form, catalogue, onPick, onOwn }: {
     [catalogue])
   const evs = listed ? (catalogue?.cars ?? []).filter((c) => c.brand === brand) : []
   const hybrids = listed ? (catalogue?.hybrids ?? []).filter((c) => c.brand === brand) : []
-  const year = (c: { year: number | null }) => (c.year ? ` (${c.year})` : '')
+  const year = (c: { year: number | null; years?: string }) => (c.years ? ` (${c.years.replace('-', '–')})` : c.year ? ` (${c.year})` : '')
   const choose = (value: string) => {
     if (value === OWN_EV || value === OWN_HYBRID) {
       setBrowsing(null)
@@ -706,9 +706,11 @@ function EvPicker({ prefix, form, catalogue, onPick, onOwn }: {
       <p className="meta">
         {!chosen
           ? `Skriv ${hybrid ? 'plugin-hybridens' : 'elbilens'} egne tal herunder, eller vælg den på listen.`
-          : hybrid
-            ? 'Fra EU\'s WLTP-tal for biler indregistreret i Danmark, regnet om. Ret tallene, hvis du kender bilens egne.'
-            : 'Fra Open EV Data: forbruget er et gennemsnit fra virkelig kørsel. Ret tallene, hvis du kender bilens egne.'}
+          : 'note' in chosen && chosen.note
+            ? `${chosen.note} Ret tallene, hvis du kender bilens egne.`
+            : hybrid
+              ? 'Fra producentens WLTP-tal, regnet om. Ret tallene, hvis du kender bilens egne.'
+              : 'Fra Open EV Data: forbruget er et gennemsnit fra virkelig kørsel. Ret tallene, hvis du kender bilens egne.'}
       </p>
     </div>
   )
@@ -853,7 +855,9 @@ function CarDialog({ log, catalogue, onSaved, onClose }: {
    *  the group's electric car its plug-in hybrid. The other kind's figures are kept. */
   const pick = (prefix: 'ev' | 'ev2') => (car: ListedEv | ListedHybrid, hybrid: boolean) => {
     const into = hybrid ? (prefix === 'ev' ? 'hybrid' : 'hybrid2') : prefix
-    const extra = 'fuel' in car ? { [`${into}Fuel`]: car.fuel, [`${into}KmL`]: String(car.kmL) } : {}
+    const extra = 'fuel' in car
+      ? { [`${into}Fuel`]: car.fuel, [`${into}KmL`]: String(car.kmL), ...(car.kw ? { [`${into}Kw`]: String(car.kw) } : {}) }
+      : {}
     setForm({ ...form, [`${prefix}Hybrid`]: hybrid, [`${into}Model`]: car.id, [`${into}Name`]: shorten(`${car.brand} ${car.model}`, 40),
       [`${into}Kwh`]: String(car.kwh), [`${into}Battery`]: String(car.battery), ...extra })
   }
@@ -994,6 +998,22 @@ function HowItIsCounted({ log, catalogue }: { log: CarLog; catalogue: EvCatalogu
           Dens forbrug er et gennemsnit fra virkelig kørsel, så det kan ligge lidt over forbruget i mildt vejr. Den siger ikke, om
           det er målt fra batteriet eller stikkontakten; her regnes det fra batteriet. Den har ingen plugin-hybrider.
         </li>
+        {!!catalogue?.hybrids.length && (
+          <li>
+            Plugin-hybriderne på listen er skrevet ind fra producenternes egne tal:{' '}
+            {catalogue.hybrids.map((c, i) => (
+              <Fragment key={c.id}>
+                {i > 0 && ', '}
+                {c.brand} {c.model}{c.years ? ` (${c.years.replace('-', '–')})` : ''}
+                {(c.sources ?? []).map((url, n) => (
+                  <Fragment key={url}> <a href={url} target="_blank" rel="noopener noreferrer">[{n + 1}]</a></Fragment>
+                ))}
+              </Fragment>
+            ))}. Forbruget på el er batteriet, man kan bruge, over rækkevidden efter WLTP. Benzinen med tomt batteri er sjældent
+            opgivet: den er regnet ud fra WLTP&apos;s vægtede CO2 og rækkevidden med WLTP&apos;s utility factor
+            (EU-forordning 2017/1151) og EU-Kommissionens 22,78 og 26,31 hundrede gram CO2 pr. liter benzin og diesel.
+          </li>
+        )}
       </ul>
       {!!log.sources.length && (
         <ul className="cars-sources">

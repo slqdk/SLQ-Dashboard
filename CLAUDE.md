@@ -17,8 +17,9 @@ Proxmox LXC. **Read `docs/PLAN.md` first: decisions, what is built, what is open
   per section (`sections/life/` is LogMyLife's timeline, with its placement in `layout.ts`),
   `admin/` users and setup. `sections/Cars.tsx` is Bilregnskab; its cost model is
   `backend/app/sections/cars/model.py`, its list of electric cars `cars/evs.json`, made by
-  `tools/ev_catalogue.py` from Open EV Data, and `cars/backfill.py` fetches the months before
-  the log began, once (how far is Admin's `carBackMonths`).
+  `tools/ev_catalogue.py` from Open EV Data, its plug-in hybrids `cars/phevs.json`, made by
+  `tools/phev_catalogue.py` from makers' figures written into it, and `cars/backfill.py` fetches
+  the months before the log began, once (how far is Admin's `carBackMonths`).
 - `tools/mock_upstreams.py` — stand-ins for every live source (`APP_LIVE_MOCK`), Jolpica,
   RSS, Google, go2rtc, Yahoo, FamilyLog and the music server.
   `tools/mock_printer.py` — a stand-in Bambu printer, real TLS and MQTT.
@@ -80,6 +81,9 @@ Proxmox LXC. **Read `docs/PLAN.md` first: decisions, what is built, what is open
   that way (`backfilled`, `filled`, `fuel_week`); the page marks it. A fuel price from the bulletin
   is the backfill's own: a newer reading may replace it or take it back. A figure seen as it
   happened is never touched.
+- **A plug-in hybrid on the list has its sources.** Its maker's figures are written into
+  `tools/phev_catalogue.py` with where they were read, and the page links them; what is worked out
+  from them (the km/l once the battery is used) says so. Don't add one from memory.
 - **Open EV Data is credited.** Its licence, `cars/EVS_LICENSE.txt`, stays beside `evs.json`, and
   the page that offers the list names it with its address. EV Database's data are not used: its
   terms forbid automated collection.
