@@ -71,11 +71,11 @@ def test_cold_counts_below_fifteen_degrees_and_stops_at_minus_fifteen():
 
 def test_an_electric_car_goes_shorter_in_the_cold_and_a_heat_pump_helps():
     from app.sections.cars import model
-    cars = dict(model.DEFAULT_PROFILE, evKwh=17.0, evBattery=60.0, chargeLoss=10.0)
+    cars = dict(model.DEFAULT_PROFILE, evKwh=17.0, evBattery=60.0, evLoss=10.0)
     assert model.range_km(dict(cars, evHeatPump=True), 20) == pytest.approx(60 / 17 * 100)
     assert model.range_km(dict(cars, evHeatPump=False), -5) == pytest.approx(60 / 17 * 100 * PLAIN_AT_MINUS_5)
     assert model.range_km(dict(cars, evHeatPump=True), -5) == pytest.approx(60 / 17 * 100 * HEAT_PUMP_AT_MINUS_5)
-    assert model.ev_kwh(dict(cars, evHeatPump=True), -5) == pytest.approx(17 / HEAT_PUMP_AT_MINUS_5 * 1.1)
+    assert model.meter_kwh(dict(cars, evHeatPump=True), -5) == pytest.approx(17 / HEAT_PUMP_AT_MINUS_5 / 0.9)
 
 
 def test_charging_takes_the_cheapest_hours_at_home_or_starts_on_coming_home():
@@ -108,9 +108,10 @@ def _day(**extra) -> dict:
 
 def test_a_day_costs_what_its_prices_and_its_cold_say():
     from app.sections.cars import model
-    cars = dict(model.DEFAULT_PROFILE)                     # 15,000 km, 17 kWh, heat pump, 90 % at home
+    # 100 km a day, 17 kWh, heat pump, 90 % at home; at 22 kW the cheapest hour is enough
+    cars = dict(model.DEFAULT_PROFILE, chargerKw=22.0)
     got = model.day_costs(_day(), cars, 0.0)
-    per_100 = 17 / HEAT_PUMP_AT_MINUS_5 * 1.1
+    per_100 = 17 / HEAT_PUMP_AT_MINUS_5 / 0.9               # 10 % of the meter's power lost on the way
     smart, arrival = (0.1 + 0.2) * 1.25, (1.5 + 0.6) * 1.25
     assert got["evKwh"] == pytest.approx(per_100)
     assert got["elSmart"] == pytest.approx(smart) and got["elArrival"] == pytest.approx(arrival)
@@ -126,9 +127,9 @@ def test_a_day_costs_what_its_prices_and_its_cold_say():
 
 def test_a_second_electric_car_is_counted_with_its_own_figures_or_not_at_all():
     from app.sections.cars import model
-    cars = dict(model.DEFAULT_PROFILE, ev2Kwh=20.0, ev2Battery=80.0, ev2HeatPump=False)
+    cars = dict(model.DEFAULT_PROFILE, ev2Kwh=20.0, ev2Battery=80.0, ev2HeatPump=False, chargerKw=22.0)
     got = model.day_costs(_day(), cars, 0.0)
-    per_100 = 20 / PLAIN_AT_MINUS_5 * 1.1                                       # no heat pump
+    per_100 = 20 / PLAIN_AT_MINUS_5 / 0.9                                       # no heat pump
     smart = (0.1 + 0.2) * 1.25
     assert got["ev2Kwh"] == pytest.approx(per_100) and got["ev2Cold"] == pytest.approx(1 / PLAIN_AT_MINUS_5 - 1)
     assert got["ev2"] == pytest.approx(per_100 * (0.9 * smart + 0.1 * 3.5))
@@ -151,7 +152,7 @@ def test_each_car_is_on_the_page_or_not():
 
 def test_months_and_totals_count_each_group_at_its_km():
     from app.sections.cars import model
-    cars = dict(model.DEFAULT_PROFILE, km=36500, km2=18250)
+    cars = dict(model.DEFAULT_PROFILE, kmDay=100.0, kmDay2=50.0)
     off = {"ev2Arrival": None}
     days = [{"day": "2026-12-07", "ev": 20.0, "evArrival": 50.0, "fuel": 80.0, "ev2": 30.0, "fuel2": None, **off},
             {"day": "2026-12-08", "ev": 30.0, "evArrival": 60.0, "fuel": 90.0, "ev2": 40.0, "fuel2": 60.0, **off},
@@ -172,7 +173,7 @@ def test_months_and_totals_count_each_group_at_its_km():
 
 def test_fixed_costs_are_spread_on_each_cars_own_km_and_counted_once():
     from app.sections.cars import model
-    plain = dict(model.DEFAULT_PROFILE, km=36500, km2=7300)
+    plain = dict(model.DEFAULT_PROFILE, kmDay=100.0, kmDay2=20.0)               # 36,500 and 7,300 km a year
     cars = dict(plain, fuelFixed=3650.0, fuel2Fixed=3650.0)
     before, got = model.day_costs(_day(), plain, 0.0), model.day_costs(_day(), cars, 0.0)
     assert got["fuel"] == pytest.approx(before["fuel"] + 10.0)        # 3,650 kr over 36,500 km: 10 kr per 100 km
@@ -181,7 +182,7 @@ def test_fixed_costs_are_spread_on_each_cars_own_km_and_counted_once():
     assert model.fixed_per_100(cars, "fuel2") == pytest.approx(50.0)
     year = model.kroner(got["fuel"], cars, "fuel", 365)                # a year: its fuel, and its fixed costs once
     assert year == pytest.approx(36500 * before["fuel"] / 100 + 3650)
-    more = model.day_costs(_day(), dict(cars, km2=14600), 0.0)         # twice the km: half the fixed costs per km
+    more = model.day_costs(_day(), dict(cars, kmDay2=40.0), 0.0)       # twice the km: half the fixed costs per km
     assert more["fuel2"] == pytest.approx(before["fuel2"] + 25.0)
 
 
@@ -196,10 +197,103 @@ def test_a_fuel_car_runs_on_petrol_or_diesel_as_chosen():
 
 def test_each_electric_car_charges_for_its_own_km():
     from app.sections.cars import model
-    cars = dict(model.DEFAULT_PROFILE, chargerKw=1.0, km=3650, km2=36500, ev2Kwh=17.0, ev2HeatPump=True)
+    cars = dict(model.DEFAULT_PROFILE, chargerKw=1.0, kmDay=10.0, kmDay2=100.0, ev2Kwh=17.0, ev2HeatPump=True)
     got = model.day_costs(_day(), cars, 0.0)
     assert got["evKwh"] == pytest.approx(got["ev2Kwh"])                  # the same car otherwise
     assert got["elSmart"] < got["el2Smart"]           # 10 km a day fits the cheapest hour; 100 km takes dearer ones too
+
+
+def test_the_charging_loss_is_a_share_of_the_power_from_the_meter_and_each_cars_own():
+    """ADAC: the loss is the power taken from the grid that does not reach the battery."""
+    from app.sections.cars import model
+    cars = dict(model.DEFAULT_PROFILE, evKwh=18.0, evLoss=10.0, ev2Kwh=18.0, ev2Loss=25.0, ev2HeatPump=True)
+    assert model.meter_kwh(cars, 20, "ev") == pytest.approx(20.0)              # 18 kWh are 90 % of 20
+    assert model.meter_kwh(cars, 20, "ev2") == pytest.approx(24.0)             # 18 are 75 % of 24
+    assert model.meter_kwh(dict(cars, evLoss=0.0), 20, "ev") == pytest.approx(18.0)
+
+
+HYBRID = {"ev2Hybrid": True, "hybrid2Kwh": 18.0, "hybrid2Battery": 12.0, "hybrid2HeatPump": False, "hybrid2Kw": 3.7,
+          "hybrid2Loss": 10.0, "hybrid2Fuel": "petrol", "hybrid2KmL": 18.0, "hybrid2Fixed": 0.0, "hybrid2Name": "Kuga PHEV"}
+
+
+def test_a_plug_in_hybrid_drives_its_range_on_power_and_the_rest_on_its_fuel():
+    from app.sections.cars import model
+    cars = dict(model.DEFAULT_PROFILE, kmDay2=100.0, chargerKw=11.0, **HYBRID)
+    got = model.day_costs(_day(), cars, 0.0)                                   # -5 °C, no heat pump
+    reach = 12 / 18 * 100 * PLAIN_AT_MINUS_5                                   # 47.7 km of the 100
+    per_100 = 18 / PLAIN_AT_MINUS_5 / 0.9
+    smart = (0.1 + 0.2) * 1.25                  # 10.6 kWh: three hours at 3.7 kW, all at night's 0.2 tariff
+    night = sorted([0.5 + 0.2] * 5 + [0.1 + 0.2])                              # 00 to 06, the cheapest first
+    need = 100 * reach / 100 * per_100 / 100
+    paid = (3.7 * night[0] + 3.7 * night[1] + (need - 7.4) * night[2]) * 1.25 / need
+    assert got["range2Km"] == pytest.approx(reach) and got["ev2Share"] == pytest.approx(reach / 100)
+    assert got["el2Smart"] == pytest.approx(paid) and got["el2Smart"] > smart
+    assert got["ev2Power"] == pytest.approx(reach / 100 * per_100 * paid)
+    assert got["ev2Fuel"] == pytest.approx((1 - reach / 100) * 100 / 18 * 1.06 * 13.59)
+    assert got["ev2"] == pytest.approx(got["ev2Power"] + got["ev2Fuel"])
+    assert got["ev2Kwh"] == pytest.approx(per_100) and got["ev2Cold"] == pytest.approx(1 / PLAIN_AT_MINUS_5 - 1)
+    assert got["evShare"] is None and got["ev"] is not None                      # the primary is an electric car
+    on_diesel = model.day_costs(_day(), dict(cars, hybrid2Fuel="diesel"), 0.0)
+    assert on_diesel["ev2Fuel"] == pytest.approx((1 - reach / 100) * 100 / 18 * 1.06 * 12.29)
+
+
+def test_a_plug_in_hybrid_whose_battery_covers_the_day_needs_no_fuel_price():
+    from app.sections.cars import model
+    cars = dict(model.DEFAULT_PROFILE, kmDay2=30.0, **HYBRID)
+    mild = _day(temp=20.0, petrolSum=0.0, petrolN=0)                           # no petrol price that day
+    got = model.day_costs(mild, cars, 0.0)
+    assert got["ev2Share"] == 1.0 and got["ev2Fuel"] is None                    # 30 km fit the battery's 66.7
+    need = 30 * 18 / 0.9 / 100                                                   # 6 kWh: 3.7 in the cheapest hour
+    paid = (3.7 * (0.1 + 0.2) + (need - 3.7) * (0.5 + 0.2)) * 1.25 / need
+    assert got["el2Smart"] == pytest.approx(paid) and got["ev2"] == pytest.approx(18 / 0.9 * paid)
+    longer = model.day_costs(mild, dict(cars, kmDay2=100.0), 0.0)
+    assert longer["ev2Share"] == pytest.approx(66.66667 / 100) and longer["ev2"] is None       # fuel needed, no price
+
+
+def test_a_plug_in_hybrid_charges_from_17_until_06_at_its_own_pace():
+    from app.sections.cars import model
+    prices = [1.0] * 24
+    prices[6] = 0.1                       # six in the morning: an electric car can take it, the hybrid is leaving
+    prices[2], prices[20] = 0.3, 0.5
+    cars = dict(model.DEFAULT_PROFILE, kmDay2=20.0, **HYBRID)
+    order = model._cheapest(prices, model.HYBRID_HOURS)
+    assert 6 not in model.HYBRID_HOURS and 17 in model.HYBRID_HOURS and 5 in model.HYBRID_HOURS
+    assert order[:2] == [2, 20] and model._cheapest(prices, model.HOME_HOURS)[0] == 6
+    assert model.charging(prices, order, 5.0, 3.7) == pytest.approx((3.7 * 0.3 + 1.3 * 0.5) / 5.0)
+    slow = model._hybrid(prices, dict(cars, chargerKw=2.0), 20.0, 2, {"petrol": 13.0, "diesel": 12.0}, 1.0)
+    fast = model._hybrid(prices, cars, 20.0, 2, {"petrol": 13.0, "diesel": 12.0}, 1.0)
+    assert fast["smart"] == pytest.approx((3.7 * 0.3 + 0.3 * 0.5) / 4)     # 4 kWh at 3.7 kW: most in the cheapest hour
+    assert slow["smart"] > fast["smart"]                  # the charger at home is slower than the car's own
+
+
+def test_a_plug_in_hybrid_has_its_own_fixed_costs_and_keeps_the_electric_cars():
+    from app.sections.cars import model
+    cars = dict(model.DEFAULT_PROFILE, ev2Fixed=18250.0, **dict(HYBRID, hybrid2Fixed=3650.0))
+    assert model.fixed_per_100(cars, "ev2") == pytest.approx(20.0)            # 3,650 kr over 18,250 km
+    assert model.fixed_per_100(dict(cars, ev2Hybrid=False), "ev2") == pytest.approx(100.0)
+    assert model.electric_car(cars, 2) == "hybrid2" and model.electric_car(cars, 1) == "ev"
+
+
+def test_saved_cars_keep_their_loss_and_their_km_as_km_a_day(client):
+    """Until 0.18 one charging loss for both electric cars, and km a year."""
+    import json as _json
+    from app.core import db
+    from app.sections.cars import store
+    me = client.get("/api/auth/status").json()["user"]["id"]
+    with db.connect() as con:
+        con.execute("INSERT INTO car_profiles (user_id, profile, updated_at) VALUES (?,?,?)",
+                    (me, _json.dumps({"chargeLoss": 15.0, "km": 18250, "km2": 40}), db.utcnow()))
+    cars = store.profile(me)
+    assert (cars["evLoss"], cars["ev2Loss"], cars["kmDay"], cars["kmDay2"]) == (15.0, 15.0, 50.0, 1.0)
+    assert not {"chargeLoss", "km", "km2"} & set(cars)
+    assert client.put("/api/s/cars/profile", json={"ev2Hybrid": True}).json()["profile"]["kmDay"] == 50.0
+
+
+@pytest.mark.parametrize("patch", [{"chargeLoss": 10.0}, {"km": 15000}, {"km2": 10000, "evName": "Elbil"}])
+def test_a_page_from_before_0_18_is_asked_to_reload_and_the_cars_are_kept(patch):
+    from app.sections.cars import model
+    with pytest.raises(model.Invalid, match="Genindlæs den: bilerne er gemt."):
+        model.clean_profile(patch)
 
 
 @pytest.mark.parametrize("patch,problem", [
@@ -213,9 +307,15 @@ def test_each_electric_car_charges_for_its_own_km():
     ({"fuel2On": 1}, "Den sekundære brændstofbil skal være ja eller nej."),
     ({"fuelType": "gas"}, "Den primære brændstofbils brændstof skal være benzin eller diesel."),
     ({"evHeatPump": "ja"}, "Den primære elbils varmepumpe skal være ja eller nej."),
-    ({"km": True}, "Den primære bils km om året skal være et tal."),
-    ({"km2": ""}, "Den sekundære bils km om året skal være et tal."),     # an empty field on the form
-    ({"km2": 50}, "Den sekundære bils km om året skal være mellem 100 og 100000."),
+    ({"kmDay": True}, "Den primære bils km om dagen skal være et tal."),
+    ({"kmDay2": ""}, "Den sekundære bils km om dagen skal være et tal."),     # an empty field on the form
+    ({"kmDay2": 0.5}, "Den sekundære bils km om dagen skal være mellem 1 og 1000."),
+    ({"evLoss": 45}, "Den primære elbils ladetab skal være mellem 0 og 40."),
+    ({"ev2Hybrid": "ja"}, "Den sekundære bils plugin-hybrid skal være ja eller nej."),
+    ({"hybridBattery": 1}, "Den primære plugin-hybrids batteri skal være mellem 2 og 60."),
+    ({"hybrid2Fuel": "el"}, "Den sekundære plugin-hybrids brændstof skal være benzin eller diesel."),
+    ({"hybrid2Kw": 0}, "Den sekundære plugin-hybrids lader skal være mellem 1 og 22."),
+    ({"hybridName": ""}, "Den primære plugin-hybrids navn skal være 1 til 40 tegn, uden < og >."),
     ({"evBattery": None}, "Den primære elbils batteri skal være et tal."),     # what the browser makes of letters
     ({"fuelKmL": 99}, "Den primære brændstofbils km/l skal være mellem 4 og 50."),
 ])
@@ -475,10 +575,10 @@ def test_the_log_is_worked_out_with_the_persons_own_cars(client, family):
     assert other["profile"]["fuelKmL"] == 18 and other["customised"] is False     # the family has its own cars
     bad = client.put("/api/s/cars/profile", json={"evKwh": 100})
     assert bad.status_code == 400 and bad.json()["detail"] == "Den primære elbils forbrug skal være mellem 8 og 40."
-    fixed = client.put("/api/s/cars/profile", json={"fuel2Fixed": 10000, "km2": 20000}).json()
-    assert fixed["fixedPer100"]["fuel2"] == pytest.approx(50.0)                # 10,000 kr over 20,000 km
-    assert fixed["days"][-1]["fuel2"] == pytest.approx(100 / 22 * 1.06 * 12.29 + 50.0)
-    assert fixed["totals"]["fuel2"] == pytest.approx(20000 / 365 * (100 / 22 * 1.06 * 12.29) / 100 + 10000 / 365)
+    fixed = client.put("/api/s/cars/profile", json={"fuel2Fixed": 7300, "kmDay2": 20}).json()
+    assert fixed["fixedPer100"]["fuel2"] == pytest.approx(100.0)               # 7,300 kr over 20 km a day, 7,300 km
+    assert fixed["days"][-1]["fuel2"] == pytest.approx(100 / 22 * 1.06 * 12.29 + 100.0)
+    assert fixed["totals"]["fuel2"] == pytest.approx(20 * (100 / 22 * 1.06 * 12.29) / 100 + 7300 / 365)
     assert client.delete("/api/s/cars/profile").json()["profile"]["fuelKmL"] == 18
 
 
@@ -495,7 +595,7 @@ def test_cars_saved_before_the_two_groups_keep_the_electric_cars(client):
                     (me, _json.dumps(old), db.utcnow()))
     cars = store.profile(me)
     assert (cars["evName"], cars["evKwh"], cars["ev2Name"]) == ("Volkswagen ID.4 1st", 18.8, "CUPRA Born")
-    assert (cars["fuelName"], cars["km"], cars["ev2On"], cars["fuel2On"]) == ("Benzinbil", 15000, False, True)
+    assert (cars["fuelName"], cars["kmDay"], cars["ev2On"], cars["fuel2On"]) == ("Benzinbil", 100.0, False, True)
     assert not set(old) - {"evName", "evKwh", "ev2Name", "ev2On"} & set(cars)       # the rest: written in again
     assert client.get("/api/s/cars/log").status_code == 200
 
@@ -509,7 +609,8 @@ def test_a_secondary_group_left_out_in_0_14_has_both_its_cars_off(client):
         con.execute("INSERT INTO car_profiles (user_id, profile, updated_at) VALUES (?,?,?)",
                     (me, _json.dumps({"secondOn": False, "km2": 8000}), db.utcnow()))
     cars = store.profile(me)
-    assert (cars["ev2On"], cars["fuel2On"], cars["km2"]) == (False, False, 8000) and "secondOn" not in cars
+    assert (cars["ev2On"], cars["fuel2On"], cars["kmDay2"]) == (False, False, 21.9) and "secondOn" not in cars
+    assert "km2" not in cars                                       # 8,000 km a year came to 21.9 km a day
 
 
 def test_the_overview_shows_the_newest_day_and_asks_no_one(client, monkeypatch):
@@ -525,7 +626,12 @@ def test_the_overview_shows_the_newest_day_and_asks_no_one(client, monkeypatch):
     assert block["rangeKm"] < block["mildRangeKm"] and block["range2Km"] < block["mildRange2Km"]
     assert {"ev", "evArrival", "fuel", "ev2", "fuel2"} <= set(block)
     assert block["names"] == {"ev": "Elbil", "fuel": "Benzinbil", "ev2": "Elbil", "fuel2": "Dieselbil"}
-    assert (block["on"], block["km"], block["km2"]) == ({"ev": True, "fuel": True, "ev2": True, "fuel2": True}, 15000, 10000)
+    assert (block["on"], block["kmDay"], block["kmDay2"]) == ({"ev": True, "fuel": True, "ev2": True, "fuel2": True}, 100, 50)
+    assert block["hybrid"] == {"ev": False, "ev2": False}
+    assert client.put("/api/s/cars/profile", json=HYBRID).status_code == 200
+    block = client.get("/api/overview").json()["blocks"]["cars"]
+    assert block["names"]["ev2"] == "Kuga PHEV" and block["hybrid"] == {"ev": False, "ev2": True}
+    assert block["mildRange2Km"] == pytest.approx(12 / 18 * 100) and block["ev2"] is not None
     assert block["fixedPer100"] == {"ev": 0.0, "fuel": 0.0, "ev2": 0.0, "fuel2": 0.0}
 
 
@@ -559,7 +665,7 @@ def test_admin_chooses_the_tariff_and_the_power_companys_addition(client):
     _seed()
     log = client.get("/api/s/cars/log").json()
     assert log["markup"] == 4.5
-    assert log["days"][-1]["elSmart"] == pytest.approx((0.1 + 0.2 + 0.045) * 1.25)
+    assert log["days"][-1]["el2Smart"] == pytest.approx((0.1 + 0.2 + 0.045) * 1.25)    # 50 km a day: the cheapest hour
 
 
 def test_a_section_turned_off_takes_its_api_and_block_with_it(client):

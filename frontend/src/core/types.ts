@@ -340,40 +340,64 @@ export interface MusicTubeJobs {
 }
 
 /** Bilregnskab: one person's cars, in two groups. The primary and the secondary group each
- *  have an electric car and a fuel car, driven the same km a year, on which their fixed costs
- *  (kr a year) are spread. Each car is on the page or not. The electric cars' kWh are per 100 km, the fuel cars' km per litre,
- *  all in mild weather. A model id is Open EV Data's, when the car was chosen from its list. */
+ *  have an electric car and a fuel car, driven the same km a day, every day: their fixed costs
+ *  (kr a year) are spread on 365 of them. A group's electric car can be its plug-in hybrid
+ *  instead (`evHybrid`), with figures of its own (`hybrid*`). Each car is on the page or not.
+ *  The kWh are per 100 km at the battery, the km per litre, all in mild weather; a loss is the
+ *  share of the power from the meter that does not reach the battery. A model id is Open EV
+ *  Data's, when the car was chosen from its list. */
 export type FuelType = 'petrol' | 'diesel'
 
 export interface CarProfile {
-  km: number
+  kmDay: number
   evOn: boolean
+  evHybrid: boolean
   evName: string
   evModel: string
   evKwh: number
   evBattery: number
   evHeatPump: boolean
+  evLoss: number
   evFixed: number
+  hybridName: string
+  hybridKwh: number
+  hybridBattery: number
+  hybridHeatPump: boolean
+  hybridKw: number
+  hybridLoss: number
+  hybridFuel: FuelType
+  hybridKmL: number
+  hybridFixed: number
   fuelOn: boolean
   fuelName: string
   fuelType: FuelType
   fuelKmL: number
   fuelFixed: number
-  km2: number
+  kmDay2: number
   ev2On: boolean
+  ev2Hybrid: boolean
   ev2Name: string
   ev2Model: string
   ev2Kwh: number
   ev2Battery: number
   ev2HeatPump: boolean
+  ev2Loss: number
   ev2Fixed: number
+  hybrid2Name: string
+  hybrid2Kwh: number
+  hybrid2Battery: number
+  hybrid2HeatPump: boolean
+  hybrid2Kw: number
+  hybrid2Loss: number
+  hybrid2Fuel: FuelType
+  hybrid2KmL: number
+  hybrid2Fixed: number
   fuel2On: boolean
   fuel2Name: string
   fuel2Type: FuelType
   fuel2KmL: number
   fuel2Fixed: number
   chargerKw: number
-  chargeLoss: number
   homeShare: number
   publicPrice: number
 }
@@ -408,6 +432,14 @@ export interface CarDay extends Record<Car, number | null> {
   ev2Kwh: number | null
   ev2Cold: number | null
   range2Km: number | null
+  /** A plug-in hybrid's share of the km on power, and its power and its fuel in kr per 100 km,
+   *  charged in the cheapest hours; null for an electric car. */
+  evShare: number | null
+  evPower: number | null
+  evFuel: number | null
+  ev2Share: number | null
+  ev2Power: number | null
+  ev2Fuel: number | null
   fuelCold: number
 }
 
@@ -465,8 +497,9 @@ export interface CarOverview {
   names?: { ev: string; fuel: string; ev2: string; fuel2: string }
   fixedPer100?: { ev: number; fuel: number; ev2: number; fuel2: number }
   on?: { ev: boolean; fuel: boolean; ev2: boolean; fuel2: boolean }
-  km?: number
-  km2?: number
+  hybrid?: { ev: boolean; ev2: boolean }
+  kmDay?: number
+  kmDay2?: number
   rangeKm?: number
   mildRangeKm?: number
   range2Km?: number | null

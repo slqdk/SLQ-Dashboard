@@ -267,7 +267,13 @@ check(await page.locator('.on-this-day:has-text("Første dag som kursusleder")')
 
 // ---- the other sections -----------------------------------------------------------
 await go('slq-dl')
-await page.waitForSelector('.dl-lead .dl-title')
+await page.waitForSelector('.fact')
+// The lead is this date's facts, or the nearest in the week around it: some weeks have none.
+const dlToday = await page.evaluate(async () => (await fetch('/api/s/latenight/today')).json())
+const dlLead = dlToday.exact.length || dlToday.near.length
+if (dlLead) await page.waitForSelector('.dl-lead .dl-title')
+check(await page.locator('.dl-lead .dl-title').count() === Math.min(dlLead, 3) || (dlLead > 0 && await page.locator('.dl-lead .dl-title').count() > 0),
+  `SLQ DL leads with the date's facts or the week's nearest: ${dlLead} on ${dlToday.date}`)
 check(await page.locator('.fact').count() > 50, 'SLQ DL lists the facts')
 await page.selectOption('select[aria-label="Historie"]', 'arvefoelgen')
 await page.waitForFunction(() => document.querySelectorAll('.fact').length < 25)
@@ -337,7 +343,7 @@ for (let tries = 0; tries < 15; tries += 1) {
 }
 const costs = await page.locator('.cars-tile .cars-cost').allTextContents()
 const heads = await page.locator('.cars-today .cars-group h3').allTextContents()
-check(costs.length === 4 && costs.every((c) => /^\d+ kr$/.test(c)) && heads.join('|') === 'Primær bil, 15.000 km om året|Sekundær bil, 10.000 km om året',
+check(costs.length === 4 && costs.every((c) => /^\d+ kr$/.test(c)) && heads.join('|') === 'Primær bil, 100 km om dagen|Sekundær bil, 50 km om dagen',
   `Bilregnskab shows a primary and a secondary car, each an electric and a fuel car: ${heads.join(', ')}: ${costs.join(', ')}`)
 const differences = await page.locator('.cars-today .cars-diff-today').allTextContents()
 check(differences.length === 2 && differences.every((d) => /^Elbilen (sparer \d+ kr|koster \d+ kr mere|og brændstofbilen koster det samme) pr\. 100 km i dag\.$/.test(d)),
@@ -356,6 +362,8 @@ check(await page.locator('.cars-table th:text-is("Elbilen sparer")').count() ===
   `the totals and the log day by day say what the electric car saved, each group in its own half: ${JSON.stringify(carHalves)}`)
 check((await page.textContent('.cars-how')).includes('Eksempel Net A/S, Nettarif C'), 'the power price says which tariff it has')
 check(await page.locator('.cars-how a[href="https://github.com/KilowattApp/open-ev-data"]').count() === 1, 'the list of electric cars names where it is from')
+check(await page.locator('.cars-how a[href^="https://www.adac.de/"]').count() === 1 && (await page.textContent('.cars-how')).includes('5,1–7,0 %'),
+  'the charging loss says what ADAC measured, with its address')
 // The half year before the log began, fetched once when the app first ran.
 const backText = await page.textContent('.section-head')
 check(/dag for dag siden .+ Logget fra .+, dagene før er hentet bagud\./.test(backText), `the page says the days before the log were fetched afterwards: ${backText}`)
@@ -425,8 +433,10 @@ await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
 await asked
 await page.waitForTimeout(200)
 check(await fuelName.inputValue() === 'Volvo CX60 2.0', 'the page asking again keeps a name being typed in the popup')
-await fuel.locator('label:has-text("Faste udgifter") input').fill('10000')
-await part('Primær bil', 'Kørsel').locator('label:has-text("Km om året") input').fill('20000')
+await fuel.locator('label:has-text("Faste udgifter") input').fill('7300')
+await part('Primær bil', 'Kørsel').locator('label:has-text("Km om dagen") input').fill('40')
+check(await part('Primær bil', 'Kørsel').locator('p.meta').textContent() === 'Hver dag året rundt: 14.600 km om året.',
+  'km a day says the year it comes to')
 await saveCars()
 const fuelTile = await today('Primær bil').locator('.cars-tile').nth(1).textContent()
 check(fuelTile.includes('Diesel ') && await tileName('Primær bil', 1) === 'Volvo CX60 2.0' && await tileCost('Primær bil', 1) !== petrolCost,
@@ -434,15 +444,41 @@ check(fuelTile.includes('Diesel ') && await tileName('Primær bil', 1) === 'Volv
 await openCars()
 check(await part('Sekundær bil', 'Elbil').locator('label:has-text("Batteri") input').inputValue() === '72.5', 'a figure between the arrows\' steps was saved')
 const farther = await tileCost('Primær bil', 1)
-await part('Primær bil', 'Kørsel').locator('label:has-text("Km om året") input').fill('10000')
+await part('Primær bil', 'Kørsel').locator('label:has-text("Km om dagen") input').fill('20')
 await saveCars()
 const nearer = await tileCost('Primær bil', 1)
 check(parseInt(nearer, 10) - parseInt(farther, 10) === 50,
-  `fixed costs are spread on the group's km: ${farther} per 100 km at 20.000 km a year, ${nearer} at 10.000`)
-check((await today('Primær bil').locator('.cars-tile').nth(1).textContent()).includes('Faste udgifter 100 kr: 10.000 kr om året på 10.000 km.')
-  && (await page.textContent('.cars-today .cars-group h3')).startsWith('Primær bil, 10.000 km')
-  && (await page.locator('.cars-panel:has(h2:text-is("Hvad kørslen har kostet")) .cars-group h3').first().textContent()).startsWith('Primær bil, 10.000 km'),
+  `fixed costs are spread on the group's km: ${farther} per 100 km at 40 km a day, ${nearer} at 20`)
+check((await today('Primær bil').locator('.cars-tile').nth(1).textContent()).includes('Faste udgifter 100 kr: 7.300 kr om året på 7.300 km.')
+  && (await page.textContent('.cars-today .cars-group h3')).startsWith('Primær bil, 20 km om dagen')
+  && (await page.locator('.cars-panel:has(h2:text-is("Hvad kørslen har kostet")) .cars-group h3').first().textContent()).startsWith('Primær bil, 20 km om dagen'),
   'and both of its cars drive those km')
+// A plug-in hybrid in the secondary electric car's place.
+await openCars()
+check(await part('Primær bil', 'Elbil').locator('label:has-text("Ladetab")').count() === 1, 'each electric car has its own charging loss')
+await part('Sekundær bil', 'Elbil').locator('label:has-text("Plugin-hybrid i stedet for elbil") input').check()
+const hybridPart = part('Sekundær bil', 'Plugin-hybrid')
+check(await hybridPart.locator('label:has-text("Bilens egen lader") input').inputValue() === '3.7'
+  && await hybridPart.locator('label:has-text("Mærke fra listen")').count() === 0
+  && await page.isVisible('dialog.cars-dialog p.meta:has-text("En plugin-hybrid lader kun hjemme")'),
+  'the secondary electric car becomes a plug-in hybrid, with figures of its own and no list')
+await hybridPart.locator('label:has-text("Navn") input').fill('Ford Kuga PHEV')
+await part('Sekundær bil', 'Kørsel').locator('label:has-text("Km om dagen") input').fill('100')
+await saveCars()
+const hybridTile = await today('Sekundær bil').locator('.cars-tile').nth(0).textContent()
+check(await tileName('Sekundær bil', 0) === 'Ford Kuga PHEV' && /\d+ af dagens 100 km på el, ladet hjemme i de billigste timer kl\. 17.{1,3}6,/.test(hybridTile)
+  && /Benzin \d+ kr: resten/.test(hybridTile),
+  `the plug-in hybrid drives part of the day on power and the rest on petrol: ${hybridTile}`)
+const secondDays = page.locator('.cars-days').nth(1)
+check(await page.locator('.cars-table th:text-is("Hybriden sparer")').count() === 2 && await secondDays.locator('th:text-is("På el")').count() === 1
+  && await secondDays.locator('th:text-is("Benzin kr/l")').count() === 1 && await secondDays.locator('th:text-is("Diesel kr/l")').count() === 1
+  && (await page.textContent('.cars-how')).includes('Plugin-hybrid: den lader hjemme hver nat'),
+  'its tables say what the hybrid saves, how much it drove on power and both fuels\' prices, and the page says how it is counted')
+await openCars()
+await part('Sekundær bil', 'Plugin-hybrid').locator('label:has-text("Plugin-hybrid i stedet for elbil") input').uncheck()
+check(await part('Sekundær bil', 'Elbil').locator('label:has-text("Batteri") input').inputValue() === '72.5',
+  'back to the electric car, its own figures are still there')
+await saveCars()
 await openCars()
 await part('Primær bil', 'Brændstofbil').locator('label:has-text("km/l") input').fill('99')
 await saveCars(false)
@@ -526,6 +562,7 @@ const halves = await page.evaluate(() => {
 check(Object.values(halves).every(Boolean), `the map has the right half, the panels the left with the music at its foot ${JSON.stringify(halves)}`)
 const carBlock = page.locator('.block:has(h2 a:text-is("Bilregnskab"))')
 check(await carBlock.locator('.cars-mix dt').count() === 4 && /\d+ kr/.test(await carBlock.locator('.cars-mix dd').first().textContent())
+  && (await carBlock.locator('.cars-mini-head').first().textContent()).includes('100 km om dagen')
   && await carBlock.locator('.cars-mini-diff').count() === 2,
   'Bilregnskab on the overview: 100 km today in each car, and the difference in each group')
 const fits = await page.evaluate(() => {

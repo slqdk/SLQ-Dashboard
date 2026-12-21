@@ -1,9 +1,10 @@
 """What 100 km costs in each car on one day, from that day's prices and temperature, with
 the car's fixed costs spread on its km a year. The cars come in two groups, primary and
-secondary, each an electric car and a fuel car driven the same km: the difference between
-the two is the point. Pure functions: the log keeps the day's raw figures, and the page
-works out the costs with each person's own cars, so changing a car, its km or its fixed
-costs changes every day.
+secondary, each an electric car and a fuel car driven the same km a day: the difference
+between the two is the point. The year is 365 such days (Søren, 21 December 2026: km a day,
+100 for the primary and 50 for the secondary, in place of km a year). Pure functions: the log
+keeps the day's raw figures, and the page works out the costs with each person's own cars, so
+changing a car, its km or its fixed costs changes every day.
 
 Cold is the reason for the temperature: an electric car goes noticeably shorter on a
 charge in winter. It heats the cabin from the battery, a cold battery takes less back
@@ -13,6 +14,20 @@ more than 59,000 electric cars of 39 models, as iNPUT reported it on 7 December 
 element, so it takes some of that away. A petrol or diesel car loses much less: it heats
 with the engine's waste heat, and only cold starts and thicker oil cost it; its 6 % is an
 estimate, and the page says so.
+
+Charging loses some of the power on the way to the battery. ADAC counts the loss as the share
+of the power taken from the grid that is not there to drive on (6 August 2026: 5.1 to 7.0 %
+at an 11 kW charger, 8.0 to 12.8 % at 4.1 kW and 12.7 to 24.2 % at a household socket, the
+battery at 20 to 30 °C), so the meter's kWh are the battery's divided by what is left. It
+depends on the car and how fast it charges, so each car has its own.
+
+A group's electric car can be a plug-in hybrid instead (Søren, 21 December 2026). It charges
+at home every night, in the cheapest hours from 17:00 until 06:00 the next morning, at its
+own charger's pace or the charger at home's, whichever is lower, and never anywhere else. It
+drives on electricity until the battery is used, then on petrol or diesel: of the group's
+km a day, its range on electricity that day, and the rest on fuel. The cold that shortens an
+electric car's range shortens its range too. Every day is the same day, so a trip longer than
+the others, which would run on fuel for longer, is not in it.
 """
 from __future__ import annotations
 
@@ -39,43 +54,67 @@ EVENING = list(range(17, 24))
 NIGHT = list(range(0, 7))
 HOME_HOURS = NIGHT + EVENING          # the car is at home: charged in these hours of the day
 ARRIVAL_ORDER = EVENING + NIGHT       # charged at once on coming home at five
+HYBRID_NIGHT = list(range(0, 6))      # a plug-in hybrid is charged by 06:00 (Søren)
+HYBRID_HOURS = HYBRID_NIGHT + EVENING
+HYBRID_ARRIVAL = EVENING + HYBRID_NIGHT
 SMALLEST_CHARGE = 0.1                 # kWh: a price even on a day with no driving
 FUELS = ("petrol", "diesel")
 
 DEFAULT_PROFILE: dict = {
-    # The primary car: an electric car and a fuel car, compared at the same km a year. Each
+    # The primary car: an electric car and a fuel car, compared at the same km a day. Each
     # car is on the page or not: the difference is there when both are.
-    "km": 15000,
+    "kmDay": 100.0,         # km a day, every day: a year is 365 of them
     "evOn": True,
+    "evHybrid": False,      # the group's electric car is its plug-in hybrid, below, instead
     "evName": "Elbil",
     "evModel": "",          # Open EV Data's id when chosen from the list
     "evKwh": 17.0,          # kWh/100 km in mild weather, at the battery
     "evBattery": 60.0,      # usable kWh, for the range
     "evHeatPump": True,
+    "evLoss": 10.0,         # % of the power from the meter that does not reach the battery
     "evFixed": 0.0,         # kr a year: owner tax, insurance, service and tyres
+    "hybridName": "Plugin-hybrid",
+    "hybridKwh": 18.0,      # kWh/100 km on electricity in mild weather, at the battery
+    "hybridBattery": 12.0,  # usable kWh
+    "hybridHeatPump": False,
+    "hybridKw": 3.7,        # its own charger; at home it charges at this or the charger's pace, the lower
+    "hybridLoss": 14.0,     # slower charging loses more (ADAC)
+    "hybridFuel": "petrol",
+    "hybridKmL": 18.0,      # km/l on petrol or diesel once the battery is used, in mild weather
+    "hybridFixed": 0.0,
     "fuelOn": True,
     "fuelName": "Benzinbil",
     "fuelType": "petrol",   # or "diesel"
     "fuelKmL": 18.0,        # km/l in mild weather, as Danes give it
     "fuelFixed": 0.0,
     # The secondary car, the same again.
-    "km2": 10000,
+    "kmDay2": 50.0,
     "ev2On": True,
+    "ev2Hybrid": False,
     "ev2Name": "Elbil",
     "ev2Model": "",
     "ev2Kwh": 15.0,
     "ev2Battery": 50.0,
     "ev2HeatPump": False,
+    "ev2Loss": 10.0,
     "ev2Fixed": 0.0,
+    "hybrid2Name": "Plugin-hybrid",
+    "hybrid2Kwh": 18.0,
+    "hybrid2Battery": 12.0,
+    "hybrid2HeatPump": False,
+    "hybrid2Kw": 3.7,
+    "hybrid2Loss": 14.0,
+    "hybrid2Fuel": "petrol",
+    "hybrid2KmL": 18.0,
+    "hybrid2Fixed": 0.0,
     "fuel2On": True,
     "fuel2Name": "Dieselbil",
     "fuel2Type": "diesel",
     "fuel2KmL": 22.0,
     "fuel2Fixed": 0.0,
-    # Charging, for both electric cars.
+    # Charging at home, for every car with a plug; at public chargers, the electric cars only.
     "chargerKw": 11.0,      # the charger at home
-    "chargeLoss": 10.0,     # % lost between the meter and the battery
-    "homeShare": 90.0,      # % charged at home; the rest at public chargers
+    "homeShare": 90.0,      # % an electric car charges at home; the rest at public chargers
     "publicPrice": 3.5,     # kr/kWh at public chargers, VAT included
 }
 
@@ -83,24 +122,32 @@ DEFAULT_PROFILE: dict = {
 # "id" (Open EV Data's, or none) or "fuel" (petrol or diesel)
 LIMITS: dict[str, tuple[float, float, str]] = {
     "chargerKw": (1, 22, "float"),
-    "chargeLoss": (0, 30, "float"),
     "homeShare": (0, 100, "float"),
     "publicPrice": (0, 15, "float"),
 }
 # What the person calls each setting, for the messages: the keys are identifiers.
-NAMES = {"chargerKw": "Ladeboksen", "chargeLoss": "Ladetabet", "homeShare": "Andelen ladet hjemme",
-         "publicPrice": "Prisen ude"}
+NAMES = {"chargerKw": "Ladeboksen", "homeShare": "Andelen ladet hjemme", "publicPrice": "Prisen ude"}
 for _suffix, _group in (("", "primære"), ("2", "sekundære")):
-    LIMITS[f"km{_suffix}"] = (100, 100_000, "int")          # the fixed costs are spread on it
-    NAMES[f"km{_suffix}"] = f"Den {_group} bils km om året"
+    LIMITS[f"kmDay{_suffix}"] = (1, 1000, "float")           # 365 of them: the fixed costs are spread on them
+    NAMES[f"kmDay{_suffix}"] = f"Den {_group} bils km om dagen"
     for _car, _what in (("ev", "elbil"), ("fuel", "brændstofbil")):
         LIMITS[f"{_car}{_suffix}On"] = (0, 1, "bool")
         NAMES[f"{_car}{_suffix}On"] = f"Den {_group} {_what}"
+    LIMITS[f"ev{_suffix}Hybrid"] = (0, 1, "bool")
+    NAMES[f"ev{_suffix}Hybrid"] = f"Den {_group} bils plugin-hybrid"
     for _part, _limit, _what in (("Name", (1, 40, "text"), "navn"), ("Model", (0, 36, "id"), "model"),
                                  ("Kwh", (8, 40, "float"), "forbrug"), ("Battery", (10, 200, "float"), "batteri"),
-                                 ("HeatPump", (0, 1, "bool"), "varmepumpe"), ("Fixed", (0, 200_000, "float"), "faste udgifter")):
+                                 ("HeatPump", (0, 1, "bool"), "varmepumpe"), ("Loss", (0, 40, "float"), "ladetab"),
+                                 ("Fixed", (0, 200_000, "float"), "faste udgifter")):
         LIMITS[f"ev{_suffix}{_part}"] = _limit
         NAMES[f"ev{_suffix}{_part}"] = f"Den {_group} elbils {_what}"
+    for _part, _limit, _what in (("Name", (1, 40, "text"), "navn"), ("Kwh", (8, 40, "float"), "forbrug på el"),
+                                 ("Battery", (2, 60, "float"), "batteri"), ("HeatPump", (0, 1, "bool"), "varmepumpe"),
+                                 ("Kw", (1, 22, "float"), "lader"), ("Loss", (0, 40, "float"), "ladetab"),
+                                 ("Fuel", (0, 0, "fuel"), "brændstof"), ("KmL", (4, 50, "float"), "km/l"),
+                                 ("Fixed", (0, 200_000, "float"), "faste udgifter")):
+        LIMITS[f"hybrid{_suffix}{_part}"] = _limit
+        NAMES[f"hybrid{_suffix}{_part}"] = f"Den {_group} plugin-hybrids {_what}"
     for _part, _limit, _what in (("Name", (1, 40, "text"), "navn"), ("Type", (0, 0, "fuel"), "brændstof"),
                                  ("KmL", (4, 50, "float"), "km/l"), ("Fixed", (0, 200_000, "float"), "faste udgifter")):
         LIMITS[f"fuel{_suffix}{_part}"] = _limit
@@ -110,17 +157,20 @@ del _suffix, _group, _part, _limit, _what, _car
 # Keys of the cars before the two groups (0.11 to 0.13): a page still open from then.
 GONE = {"kmPerYear", "evKm", "ev2Km", "petrolName", "petrolKm", "petrolKmL", "petrolFixed",
         "dieselName", "dieselKm", "dieselKmL", "dieselFixed"}
-EV_KEYS = {1: ("evKwh", "evBattery", "evHeatPump"), 2: ("ev2Kwh", "ev2Battery", "ev2HeatPump")}
-EV_KM = {1: "km", 2: "km2"}
+# Keys a page from before 0.18 sends, whose cars are kept: the loss was one for both electric cars,
+# and each group had km a year.
+MOVED = {"chargeLoss", "km", "km2"}
+ELECTRIC = {1: "ev", 2: "ev2"}
+HYBRID = {1: "hybrid", 2: "hybrid2"}
+DAY_KM = {1: "kmDay", 2: "kmDay2"}
 UNSAFE_TEXT = re.compile(r"[\x00-\x1f\x7f<>]")
 MODEL_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 # The lines: each group's electric car, charged in the cheapest hours and on coming home,
-# and its fuel car.
+# and its fuel car. The electric car's line is its plug-in hybrid's when the group has one.
 CARS = ("ev", "evArrival", "fuel", "ev2", "ev2Arrival", "fuel2")
-FIXED = {"ev": "evFixed", "evArrival": "evFixed", "fuel": "fuelFixed",
-         "ev2": "ev2Fixed", "ev2Arrival": "ev2Fixed", "fuel2": "fuel2Fixed"}
-KM = {"ev": "km", "evArrival": "km", "fuel": "km", "ev2": "km2", "ev2Arrival": "km2", "fuel2": "km2"}
+GROUP = {"ev": 1, "evArrival": 1, "fuel": 1, "ev2": 2, "ev2Arrival": 2, "fuel2": 2}
+KM = {car: DAY_KM[group] for car, group in GROUP.items()}
 
 
 class Invalid(ValueError):
@@ -133,6 +183,8 @@ def clean_profile(patch: dict, held: dict | None = None) -> dict:
     patch = dict(patch or {})
     if GONE & set(patch):
         raise Invalid("Siden er fra før en opdatering af Bilregnskab. Genindlæs den, og skriv bilerne ind igen.")
+    if MOVED & set(patch):
+        raise Invalid("Siden er fra før en opdatering af Bilregnskab. Genindlæs den: bilerne er gemt.")
     for key, value in patch.items():
         if key not in LIMITS:
             raise Invalid(f"Ukendt indstilling: {key}.")
@@ -192,19 +244,32 @@ def range_kept(temp: float | None, heat_pump: bool) -> float:
     return kept_colder + (kept_colder - kept_warm) * (colder - temp) / (warm - colder)
 
 
-def ev_cold(profile: dict, temp: float | None, car: int = 1) -> float:
-    """The factor on the electric car's consumption: as much more per km as the range it lost."""
-    return 1.0 / range_kept(temp, bool(profile[EV_KEYS[car][2]]))
+def electric_car(profile: dict, group: int) -> str:
+    """Whose figures the group's electric car has: its electric car's ("ev", "ev2") or its plug-in
+    hybrid's ("hybrid", "hybrid2")."""
+    return HYBRID[group] if profile[f"{ELECTRIC[group]}Hybrid"] else ELECTRIC[group]
 
 
-def ev_kwh(profile: dict, temp: float | None, car: int = 1) -> float:
-    """kWh from the meter per 100 km: the battery's share, cold and charging loss included."""
-    return profile[EV_KEYS[car][0]] * ev_cold(profile, temp, car) * (1 + profile["chargeLoss"] / 100)
+def ev_cold(profile: dict, temp: float | None, car: str = "ev") -> float:
+    """The factor on a car's consumption of power: as much more per km as the range it lost.
+    `car` is "ev", "ev2", "hybrid" or "hybrid2"."""
+    return 1.0 / range_kept(temp, bool(profile[f"{car}HeatPump"]))
 
 
-def range_km(profile: dict, temp: float | None, car: int = 1) -> float:
-    kwh, battery, _ = EV_KEYS[car]
-    return profile[battery] / (profile[kwh] * ev_cold(profile, temp, car)) * 100
+def meter_kwh(profile: dict, temp: float | None, car: str = "ev") -> float:
+    """kWh from the meter per 100 km on power: the battery's, the cold included, divided by the
+    share that reaches it (ADAC's charging loss is a share of the power from the grid)."""
+    return profile[f"{car}Kwh"] * ev_cold(profile, temp, car) / (1 - profile[f"{car}Loss"] / 100)
+
+
+def range_km(profile: dict, temp: float | None, car: str = "ev") -> float:
+    """km on a full battery at `temp`."""
+    return profile[f"{car}Battery"] / (profile[f"{car}Kwh"] * ev_cold(profile, temp, car)) * 100
+
+
+def on_power(reach_km: float, day_km: float) -> float:
+    """The share of a plug-in hybrid's km on power: a full battery's range of the day's km."""
+    return min(1.0, reach_km / day_km)
 
 
 def hour_prices(spot: list | None, tariff: list | None, markup_ore: float) -> list[float | None]:
@@ -237,14 +302,18 @@ def _mean(total: float, count: int) -> float | None:
     return total / count if count else None
 
 
-def _electric(prices: list, profile: dict, temp: float | None, car: int) -> dict:
+def _cheapest(prices: list, hours: list[int]) -> list[int]:
+    return sorted((h for h in hours if prices[h] is not None), key=lambda h: prices[h])
+
+
+def _electric(prices: list, profile: dict, temp: float | None, group: int) -> dict:
     """One electric car's day: kr per 100 km charged in the cheapest hours and charged on
     coming home, and the kWh prices it paid at home."""
-    per_100 = ev_kwh(profile, temp, car)
+    car = ELECTRIC[group]
+    per_100 = meter_kwh(profile, temp, car)
     share = profile["homeShare"] / 100
-    need = profile[EV_KM[car]] / 365 * per_100 / 100 * share
-    smart_order = sorted((h for h in HOME_HOURS if prices[h] is not None), key=lambda h: prices[h])
-    smart = charging(prices, smart_order, need, profile["chargerKw"])
+    need = profile[DAY_KM[group]] * per_100 / 100 * share
+    smart = charging(prices, _cheapest(prices, HOME_HOURS), need, profile["chargerKw"])
     arrival = charging(prices, ARRIVAL_ORDER, need, profile["chargerKw"])
 
     def cost(home: float | None) -> float | None:
@@ -256,10 +325,50 @@ def _electric(prices: list, profile: dict, temp: float | None, car: int) -> dict
             "range": range_km(profile, temp, car), "cost": cost(smart), "costArrival": cost(arrival)}
 
 
+def _hybrid(prices: list, profile: dict, temp: float | None, group: int, pump: dict, fuel_cold: float) -> dict:
+    """One plug-in hybrid's day: its share of the km on power, charged at home in the cheapest
+    hours from 17:00 until 06:00 or at once on coming home, and the rest on its fuel."""
+    car = HYBRID[group]
+    per_100 = meter_kwh(profile, temp, car)
+    reach = range_km(profile, temp, car)
+    day_km = profile[DAY_KM[group]]
+    share = on_power(reach, day_km)
+    need = day_km * share * per_100 / 100
+    pace = min(profile["chargerKw"], profile[f"{car}Kw"])
+    smart = charging(prices, _cheapest(prices, HYBRID_HOURS), need, pace)
+    arrival = charging(prices, HYBRID_ARRIVAL, need, pace)
+    price = pump[profile[f"{car}Fuel"]]
+    fuel = None if price is None else (1 - share) * 100 / profile[f"{car}KmL"] * fuel_cold * price
+
+    def power(home: float | None) -> float | None:
+        return None if home is None else share * per_100 * home
+
+    def cost(home: float | None) -> float | None:
+        if power(home) is None or fuel is None and share < 1:
+            return None
+        return power(home) + (fuel or 0.0)
+
+    return {"smart": smart, "arrival": arrival, "kwh": per_100, "cold": ev_cold(profile, temp, car) - 1,
+            "range": reach, "share": share, "power": power(smart), "fuel": fuel,
+            "cost": cost(smart), "costArrival": cost(arrival)}
+
+
+def fixed_key(profile: dict, car: str) -> str:
+    """The key of a line's car's fixed costs: the plug-in hybrid's when it is the group's electric car."""
+    if car.startswith("fuel"):
+        return f"{car}Fixed"
+    return f"{electric_car(profile, GROUP[car])}Fixed"
+
+
+def year_km(profile: dict, car: str) -> float:
+    """The km a year of a line's group: 365 days of its km a day."""
+    return profile[KM[car]] * 365
+
+
 def fixed_per_100(profile: dict, car: str) -> float:
     """The car's fixed costs spread on its group's km a year, in kr per 100 km: 10,000 kr a
-    year over 15,000 km is 67 kr. More km make each one cheaper."""
-    return profile[FIXED[car]] / profile[KM[car]] * 100
+    year over 100 km a day, 36,500 km, is 27 kr. More km make each one cheaper."""
+    return profile[fixed_key(profile, car)] / year_km(profile, car) * 100
 
 
 def driving_temp(day: dict) -> float | None:
@@ -277,14 +386,22 @@ def day_costs(day: dict, profile: dict, markup_ore: float) -> dict:
     """One day of the log with what 100 km cost in each car, in kr: the day's power or fuel
     and the car's fixed costs per 100 km. None where a price is missing: the day was not
     watched, or the source did not answer. A car that is not on the page is None throughout.
-    `temp` is the day's temperature from 06:00 to 18:00, which the cold is worked out from."""
+    `temp` is the day's temperature from 06:00 to 18:00, which the cold is worked out from.
+    A group's electric car is its plug-in hybrid when it has one: power and fuel together."""
     temp = driving_temp(day)
     prices = hour_prices(day.get("spot"), day.get("tariff"), markup_ore)
-    first = _electric(prices, profile, temp, 1) if profile["evOn"] else None
-    second = _electric(prices, profile, temp, 2) if profile["ev2On"] else None
     pump = {"petrol": _mean(day.get("petrolSum") or 0.0, day.get("petrolN") or 0),
             "diesel": _mean(day.get("dieselSum") or 0.0, day.get("dieselN") or 0)}
     fuel_cold = cold(temp, FUEL_COLD)
+
+    def electric(group: int) -> dict | None:
+        if not profile[f"{ELECTRIC[group]}On"]:
+            return None
+        if profile[f"{ELECTRIC[group]}Hybrid"]:
+            return _hybrid(prices, profile, temp, group, pump, fuel_cold)
+        return _electric(prices, profile, temp, group)
+
+    first, second = electric(1), electric(2)
     spot_known = [s for s in (day.get("spot") or []) if s is not None]
 
     def per_100(car: str, energy: float | None) -> float | None:
@@ -305,6 +422,12 @@ def day_costs(day: dict, profile: dict, markup_ore: float) -> dict:
         "evKwh": first and first["kwh"], "evCold": first and first["cold"], "rangeKm": first and first["range"],
         "ev2Kwh": second and second["kwh"], "ev2Cold": second and second["cold"], "range2Km": second and second["range"],
         "el2Smart": second and second["smart"], "el2Arrival": second and second["arrival"],
+        # A plug-in hybrid's share of the km on power, and what its power and its fuel cost per
+        # 100 km when it charges in the cheapest hours; None for an electric car.
+        "evShare": first and first.get("share"), "evPower": first and first.get("power"),
+        "evFuel": first and first.get("fuel"),
+        "ev2Share": second and second.get("share"), "ev2Power": second and second.get("power"),
+        "ev2Fuel": second and second.get("fuel"),
         "fuelCold": fuel_cold - 1,
         "ev": first and per_100("ev", first["cost"]), "evArrival": first and per_100("evArrival", first["costArrival"]),
         "fuel": per_100("fuel", fuel("fuel")) if profile["fuelOn"] else None,
@@ -314,16 +437,16 @@ def day_costs(day: dict, profile: dict, markup_ore: float) -> dict:
 
 
 def kroner(per_100: float | None, profile: dict, car: str, days: float = 1.0) -> float | None:
-    """kr for `days` days of driving at the car's group's km a year. `per_100` has the fixed
+    """kr for `days` days of driving at the car's group's km a day. `per_100` has the fixed
     costs in already, spread on the same km, so they count once."""
     if per_100 is None:
         return None
-    return profile[KM[car]] / 365 * days * per_100 / 100
+    return profile[KM[car]] * days * per_100 / 100
 
 
 def months(days: list[dict], profile: dict) -> list[dict]:
     """Each month of the log, newest first: the average cost of 100 km, and a whole month
-    at each group's km a year, fixed costs included."""
+    at each group's km a day, fixed costs included."""
     by_month: dict[str, list[dict]] = {}
     for d in days:
         by_month.setdefault(d["day"][:7], []).append(d)
@@ -341,7 +464,7 @@ def months(days: list[dict], profile: dict) -> list[dict]:
 
 
 def totals(days: list[dict], profile: dict) -> dict:
-    """What the days of the log cost so far in each car, at its group's km a year."""
+    """What the days of the log cost so far in each car, at its group's km a day."""
     out = {}
     for car in CARS:
         known = [kroner(d[car], profile, car) for d in days if d[car] is not None]

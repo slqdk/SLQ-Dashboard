@@ -319,6 +319,14 @@ def profile(user_id: int) -> dict:
     if held.get("secondOn") is False:
         held.setdefault("ev2On", False)
         held.setdefault("fuel2On", False)
+    # Until 0.18 both electric cars had one charging loss: now each has its own, from it. And
+    # each group had km a year: now km a day, the year 365 of them.
+    if "chargeLoss" in held:
+        held.setdefault("evLoss", held["chargeLoss"])
+        held.setdefault("ev2Loss", held["chargeLoss"])
+    for year, day in (("km", "kmDay"), ("km2", "kmDay2")):
+        if isinstance(held.get(year), (int, float)) and not isinstance(held[year], bool):
+            held.setdefault(day, max(1.0, round(held[year] / 365, 1)))
     return {**model.DEFAULT_PROFILE, **{k: v for k, v in held.items() if k in model.DEFAULT_PROFILE}}
 
 
@@ -379,11 +387,15 @@ def overview(me: dict) -> dict:
         return {"day": None}
     newest = model.day_costs(recent[-1], cars, markup())
     shown = ("day", "temp", "rangeKm", "range2Km", "ev", "evArrival", "fuel", "ev2", "ev2Arrival", "fuel2", "evCold")
+    first, second = model.electric_car(cars, 1), model.electric_car(cars, 2)
     return {**{k: newest[k] for k in shown},
-            "names": {car: cars[f"{car}Name"] for car in ("ev", "fuel", "ev2", "fuel2")},
-            "on": {car: cars[f"{car}On"] for car in ("ev", "fuel", "ev2", "fuel2")}, "km": cars["km"], "km2": cars["km2"],
+            "names": {"ev": cars[f"{first}Name"], "fuel": cars["fuelName"], "ev2": cars[f"{second}Name"],
+                      "fuel2": cars["fuel2Name"]},
+            "on": {car: cars[f"{car}On"] for car in ("ev", "fuel", "ev2", "fuel2")},
+            "kmDay": cars["kmDay"], "kmDay2": cars["kmDay2"],
+            "hybrid": {"ev": cars["evHybrid"], "ev2": cars["ev2Hybrid"]},
             "fixedPer100": {car: model.fixed_per_100(cars, car) for car in ("ev", "fuel", "ev2", "fuel2")},
-            "mildRangeKm": model.range_km(cars, None), "mildRange2Km": model.range_km(cars, None, 2)}
+            "mildRangeKm": model.range_km(cars, None, first), "mildRange2Km": model.range_km(cars, None, second)}
 
 
 @lru_cache(maxsize=1)

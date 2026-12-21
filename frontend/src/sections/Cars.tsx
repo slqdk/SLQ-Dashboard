@@ -12,6 +12,7 @@ const ARRIVAL_KEY = 'slq-cars-arrival'
 const OPEN_EV_DATA = 'https://github.com/KilowattApp/open-ev-data'
 const WINTER_STUDY = 'https://www.inputmag.dk/saa-mange-kilometer-koster-vinterkulden-din-elbil/'
 const OIL_BULLETIN = 'https://energy.ec.europa.eu/data-and-analysis/weekly-oil-bulletin_en'
+const ADAC_LOSS = 'https://www.adac.de/rund-ums-fahrzeug/elektromobilitaet/laden/ladeverluste-elektroauto-studie/'
 const SHOWN_DAYS = 31           // the day tables' newest days, until all are asked for
 const FUEL_WORD: Record<FuelType, string> = { petrol: 'Benzin', diesel: 'Diesel' }
 const FUEL_CAR: Record<FuelType, string> = { petrol: 'Benzinbil', diesel: 'Dieselbil' }
@@ -19,12 +20,14 @@ const FUEL_CAR: Record<FuelType, string> = { petrol: 'Benzinbil', diesel: 'Diese
 /** The two kinds of car, which keep their colours in both groups: each group's chart compares them. */
 export type Colour = 'ev' | 'fuel'
 
-/** A group: an electric car and a fuel car driven the same km a year, so the difference
- *  between the two is what the group shows. Each car is on the page or not. */
+/** A group: an electric car and a fuel car driven the same km a day, so the difference
+ *  between the two is what the group shows. Each car is on the page or not. The electric car
+ *  can be a plug-in hybrid, which runs on `hybridFuel` once its battery is used. */
 export interface Group {
   n: 1 | 2
   title: string
-  km: number
+  /** km a day, every day: the year is 365 of them. */
+  kmDay: number
   ev: Car
   evArrival: Car
   fuel: Car
@@ -33,17 +36,34 @@ export interface Group {
   fuelType: FuelType
   evOn: boolean
   fuelOn: boolean
+  hybrid: boolean
+  hybridFuel: FuelType
 }
 
 /** The groups with a car on the page: the primary, then the secondary. */
 export function groupsOf(p: CarProfile): Group[] {
   const all: Group[] = [
-    { n: 1, title: 'Primær bil', km: p.km, ev: 'ev', evArrival: 'evArrival', fuel: 'fuel',
-      evName: p.evName, fuelName: p.fuelName, fuelType: p.fuelType, evOn: p.evOn, fuelOn: p.fuelOn },
-    { n: 2, title: 'Sekundær bil', km: p.km2, ev: 'ev2', evArrival: 'ev2Arrival', fuel: 'fuel2',
-      evName: p.ev2Name, fuelName: p.fuel2Name, fuelType: p.fuel2Type, evOn: p.ev2On, fuelOn: p.fuel2On },
+    { n: 1, title: 'Primær bil', kmDay: p.kmDay, ev: 'ev', evArrival: 'evArrival', fuel: 'fuel',
+      evName: p.evHybrid ? p.hybridName : p.evName, fuelName: p.fuelName, fuelType: p.fuelType, evOn: p.evOn,
+      fuelOn: p.fuelOn, hybrid: p.evHybrid, hybridFuel: p.hybridFuel },
+    { n: 2, title: 'Sekundær bil', kmDay: p.kmDay2, ev: 'ev2', evArrival: 'ev2Arrival', fuel: 'fuel2',
+      evName: p.ev2Hybrid ? p.hybrid2Name : p.ev2Name, fuelName: p.fuel2Name, fuelType: p.fuel2Type, evOn: p.ev2On,
+      fuelOn: p.fuel2On, hybrid: p.ev2Hybrid, hybridFuel: p.hybrid2Fuel },
   ]
   return all.filter((g) => g.evOn || g.fuelOn)
+}
+
+/** The group's electric car in a sentence: the electric car, or the plug-in hybrid. */
+export const evWord = (g: { hybrid?: boolean }) => (g.hybrid ? 'Plugin-hybriden' : 'Elbilen')
+
+/** km as typed: whole, or with its one decimal (41,1 km a day is 15,000 a year). */
+export const kmText = (v: number) => (Number.isInteger(v) ? whole(v) : one(v))
+
+/** The fuels a group's day table has a price for: its fuel car's, and its plug-in hybrid's. */
+export function fuelsOf(g: Group): FuelType[] {
+  const out: FuelType[] = g.fuelOn ? [g.fuelType] : []
+  if (g.evOn && g.hybrid && !out.includes(g.hybridFuel)) out.push(g.hybridFuel)
+  return out
 }
 
 /** Both of the group's cars are on the page, so there is a difference to show. */
@@ -67,13 +87,13 @@ export function linesFor(g: Group, arrival: boolean): Line[] {
   ]
 }
 
-/** What the driving cost so far in each of the group's lines, at its km a year, over the days
+/** What the driving cost so far in each of the group's lines, at its km a day, over the days
  *  all of them have a price: a car without a price on a day would otherwise be compared on
  *  fewer days than the others. */
 export function costSoFar(days: CarDay[], g: Group, lines: Line[]): { count: number; totals: Partial<Record<Car, number>> } {
   const common = days.filter((d) => lines.every((l) => d[l.car] != null))
   const totals: Partial<Record<Car, number>> = {}
-  for (const l of lines) totals[l.car] = common.reduce((sum, d) => sum + (d[l.car] as number) * g.km / 365 / 100, 0)
+  for (const l of lines) totals[l.car] = common.reduce((sum, d) => sum + (d[l.car] as number) * g.kmDay / 100, 0)
   return { count: common.length, totals }
 }
 
@@ -115,11 +135,11 @@ export const saving = (fuel: number | null | undefined, ev: number | null | unde
 /** The days where both cars of the group have a price. */
 const bothKnown = (days: CarDay[], g: Group) => days.filter((d) => d[g.fuel] != null && d[g.ev] != null)
 
-/** kr the electric car has saved so far at the group's km a year, over the days both are known. */
+/** kr the electric car has saved so far at the group's km a day, over the days both are known. */
 export function savedSoFar(days: CarDay[], g: Group): number | null {
   const both = bothKnown(days, g)
   if (!both.length) return null
-  return both.reduce((sum, d) => sum + ((d[g.fuel] as number) - (d[g.ev] as number)) * g.km / 365 / 100, 0)
+  return both.reduce((sum, d) => sum + ((d[g.fuel] as number) - (d[g.ev] as number)) * g.kmDay / 100, 0)
 }
 
 /** kr a whole month saves at the month's average difference per 100 km. */
@@ -127,14 +147,15 @@ export function savedInMonth(days: CarDay[], month: string, g: Group): number | 
   const both = bothKnown(days.filter((d) => d.day.startsWith(month)), g)
   if (!both.length) return null
   const average = both.reduce((sum, d) => sum + (d[g.fuel] as number) - (d[g.ev] as number), 0) / both.length
-  return average * g.km / 12 / 100
+  return average * g.kmDay * 365 / 12 / 100
 }
 
-/** The difference per 100 km in words, from the electric car's side; `when` ends it, as " i dag". */
-export function savingWords(v: number | null, when = ''): string {
+/** The difference per 100 km in words, from the electric car's side (`who`, the plug-in hybrid's
+ *  when it is one); `when` ends it, as " i dag". */
+export function savingWords(v: number | null, when = '', who = 'Elbilen'): string {
   if (v == null) return 'Forskellen kommer, når begge priser er hentet.'
-  if (Math.abs(v) < 0.5) return `Elbilen og brændstofbilen koster det samme pr. 100 km${when}.`
-  return v > 0 ? `Elbilen sparer ${whole(v)} kr pr. 100 km${when}.` : `Elbilen koster ${whole(-v)} kr mere pr. 100 km${when}.`
+  if (Math.abs(v) < 0.5) return `${who} og brændstofbilen koster det samme pr. 100 km${when}.`
+  return v > 0 ? `${who} sparer ${whole(v)} kr pr. 100 km${when}.` : `${who} koster ${whole(-v)} kr mere pr. 100 km${when}.`
 }
 
 /** The stretches of the log that were fetched afterwards, each as its first and last day. */
@@ -293,16 +314,58 @@ function CostChart({ days, period, lines, top, title, label }: {
   )
 }
 
-/** What the car's fixed costs add to 100 km, and where that comes from. */
-function FixedLine({ year, km, per100 }: { year: number; km: number; per100: number }) {
+/** What the car's fixed costs add to 100 km, and where that comes from: 365 days at the group's km a day. */
+function FixedLine({ year, kmDay, per100 }: { year: number; kmDay: number; per100: number }) {
   return (
     <p className="meta">
-      {year > 0 ? `Faste udgifter ${money(per100)}: ${whole(year)} kr om året på ${whole(km)} km.` : 'Ingen faste udgifter skrevet ind.'}
+      {year > 0 ? `Faste udgifter ${money(per100)}: ${whole(year)} kr om året på ${whole(kmDay * 365)} km.` : 'Ingen faste udgifter skrevet ind.'}
     </p>
   )
 }
 
+/** A plug-in hybrid's day: how much of the day's km it drove on power, charged at home at night,
+ *  and the rest on its fuel. */
+function HybridTile({ g, day, profile, fixed }: { g: Group; day: CarDay; profile: CarProfile; fixed: Record<Car, number> }) {
+  const second = g.n === 2
+  const share = second ? day.ev2Share : day.evShare
+  const power = second ? day.ev2Power : day.evPower
+  const fuel = second ? day.ev2Fuel : day.evFuel
+  const smart = second ? day.el2Smart : day.elSmart
+  const arrival = second ? day.el2Arrival : day.elArrival
+  const range = second ? day.range2Km : day.rangeKm
+  const chill = (second ? day.ev2Cold : day.evCold) ?? 0
+  const mild = second ? profile.hybrid2Battery / profile.hybrid2Kwh * 100 : profile.hybridBattery / profile.hybridKwh * 100
+  const kmL = second ? profile.hybrid2KmL : profile.hybridKmL
+  const price = g.hybridFuel === 'petrol' ? day.petrolPrice : day.dieselPrice
+  const all = share != null && share >= 1
+  const onPower = share == null ? '–' : all ? `Alle dagens ${kmText(g.kmDay)} km` : `${whole(share * g.kmDay)} af dagens ${kmText(g.kmDay)} km`
+  return (
+    <div className="cars-tile">
+      <p className="cars-name"><LineKey colour="ev" />{g.evName}</p>
+      <p className="cars-cost">{money(day[g.ev])}</p>
+      <p className="meta">
+        Strøm {money(power)}: {onPower.charAt(0).toLowerCase() + onPower.slice(1)} på el, ladet hjemme i de billigste timer kl. 17&#8288;–&#8288;6, {unit(smart)} kr/kWh.
+      </p>
+      {share != null && !all && (
+        <p className="meta">
+          {FUEL_WORD[g.hybridFuel]} {money(fuel)}: resten, {unit(price)} kr/l, {one(kmL / (1 + day.fuelCold))} km/l i dag.
+        </p>
+      )}
+      <p className="meta"><LineKey colour="ev" arrival />{money(day[g.evArrival])} ved hjemkomst kl. 17, {unit(arrival)} kr/kWh.</p>
+      <FixedLine year={second ? profile.hybrid2Fixed : profile.hybridFixed} kmDay={g.kmDay} per100={fixed[g.ev]} />
+      {range != null && (
+        <p className="meta">
+          {chill > 0.005
+            ? `Kulden lægger ${percent(chill)} til strømmen: ${whole(range)} km på el, ${whole(mild)} km i mildt vejr.`
+            : `${whole(range)} km på el på en opladning.`}
+        </p>
+      )}
+    </div>
+  )
+}
+
 function ElectricTile({ g, day, profile, fixed }: { g: Group; day: CarDay; profile: CarProfile; fixed: Record<Car, number> }) {
+  if (g.hybrid) return <HybridTile g={g} day={day} profile={profile} fixed={fixed} />
   const second = g.n === 2
   const cost = day[g.ev]
   const smart = second ? day.el2Smart : day.elSmart
@@ -319,7 +382,7 @@ function ElectricTile({ g, day, profile, fixed }: { g: Group; day: CarDay; profi
         Strøm {money(energy(cost, fixed[g.ev]))}: lader {home < 100 ? `${whole(home)} % hjemme ` : 'hjemme '}i de billigste timer, {unit(smart)} kr/kWh.
       </p>
       <p className="meta"><LineKey colour="ev" arrival />{money(day[g.evArrival])} ved hjemkomst kl. 17, {unit(arrival)} kr/kWh.</p>
-      <FixedLine year={second ? profile.ev2Fixed : profile.evFixed} km={g.km} per100={fixed[g.ev]} />
+      <FixedLine year={second ? profile.ev2Fixed : profile.evFixed} kmDay={g.kmDay} per100={fixed[g.ev]} />
       {range != null && (
         <p className="meta">
           {chill > 0.005
@@ -342,7 +405,7 @@ function FuelTile({ g, day, profile, fixed }: { g: Group; day: CarDay; profile: 
       <p className="meta">
         {FUEL_WORD[g.fuelType]} {money(energy(day[g.fuel], fixed[g.fuel]))}: {unit(price)} kr/l, {one(kmL / (1 + day.fuelCold))} km/l i dag.
       </p>
-      <FixedLine year={second ? profile.fuel2Fixed : profile.fuelFixed} km={g.km} per100={fixed[g.fuel]} />
+      <FixedLine year={second ? profile.fuel2Fixed : profile.fuelFixed} kmDay={g.kmDay} per100={fixed[g.fuel]} />
     </div>
   )
 }
@@ -356,13 +419,13 @@ function Difference({ g, day, days, since }: { g: Group; day: CarDay; days: CarD
   const today = saving(day[g.fuel], day[g.ev])
   return (
     <div className="cars-diff">
-      <p className="cars-diff-today">{savingWords(today, ' i dag')}</p>
+      <p className="cars-diff-today">{savingWords(today, ' i dag', evWord(g))}</p>
       {average != null && since && (
         <p className="meta">
           {Math.abs(average) < 0.5
             ? `I snit siden ${fullDate(localDate(since))} koster de det samme.`
-            : `I snit siden ${fullDate(localDate(since))} ${average > 0 ? 'sparer' : 'koster'} elbilen ${whole(Math.abs(average))} kr`
-              + `${average > 0 ? '' : ' mere'} pr. 100 km: ${whole(Math.abs(average) * g.km / 100)} kr om året ved ${whole(g.km)} km.`}
+            : `I snit siden ${fullDate(localDate(since))} ${average > 0 ? 'sparer' : 'koster'} ${evWord(g).toLowerCase()} ${whole(Math.abs(average))} kr`
+              + `${average > 0 ? '' : ' mere'} pr. 100 km: ${whole(Math.abs(average) * g.kmDay * 365 / 100)} kr om året ved ${kmText(g.kmDay)} km om dagen.`}
         </p>
       )}
     </div>
@@ -382,7 +445,7 @@ function Today({ log, day, groups }: { log: CarLog; day: CarDay; groups: Group[]
       <div className="cars-groups">
         {groups.map((g) => (
           <section key={g.n} className="cars-group" aria-label={g.title}>
-            <h3>{g.title}, {whole(g.km)} km om året</h3>
+            <h3>{g.title}, {kmText(g.kmDay)} km om dagen</h3>
             <div className="cars-tiles">
               {g.evOn && <ElectricTile g={g} day={day} profile={log.profile} fixed={log.fixedPer100} />}
               {g.fuelOn && <FuelTile g={g} day={day} profile={log.profile} fixed={log.fixedPer100} />}
@@ -401,7 +464,7 @@ function CarHeads({ g, arrival }: { g: Group; arrival: boolean }) {
   return (
     <>
       {linesFor(g, arrival).map((l) => <th key={l.car} scope="col"><LineKey colour={l.colour} arrival={l.arrival} />{l.short}</th>)}
-      {compared(g) && <th scope="col" className="cars-saved">Elbilen sparer</th>}
+      {compared(g) && <th scope="col" className="cars-saved">{g.hybrid ? 'Hybriden' : 'Elbilen'} sparer</th>}
     </>
   )
 }
@@ -412,7 +475,7 @@ function GroupTables({ groups, table }: { groups: Group[]; table: (g: Group) => 
     <div className="cars-groups">
       {groups.map((g) => (
         <section key={g.n} className="cars-group" aria-label={g.title}>
-          <h3>{g.title}, {whole(g.km)} km om året</h3>
+          <h3>{g.title}, {kmText(g.kmDay)} km om dagen</h3>
           <div className="cars-scroll">{table(g)}</div>
         </section>
       ))}
@@ -455,9 +518,10 @@ function Totals({ log, groups, arrival }: { log: CarLog; groups: Group[]; arriva
         </table>
       )} />
       <p className="note">
-        Hver gruppe ved sine km om året, faste udgifter med. Indtil nu tæller de dage, hvor alle gruppens biler har en pris,
+        Hver gruppe ved sine km om dagen, faste udgifter med. Indtil nu tæller de dage, hvor alle gruppens biler har en pris,
         så de sammenlignes på de samme dage. En hel måned er månedens gennemsnit pr. 100 km.
-        Elbilen sparer er brændstofbilens pris minus elbilens, over de dage begge har en pris: et minus betyder, at elbilen koster mere.
+        Elbilen sparer er brændstofbilens pris minus elbilens, og hybriden sparer det samme for en plugin-hybrid, over de dage
+        begge har en pris: et minus betyder, at elbilen eller hybriden koster mere.
       </p>
     </section>
   )
@@ -472,16 +536,20 @@ function DayTable({ days, groups, arrival }: { days: CarDay[]; groups: Group[]; 
       <h2>Dag for dag</h2>
       <GroupTables groups={groups} table={(g) => {
         const second = g.n === 2
-        const columns = 2 + Number(g.fuelOn) + Number(g.evOn) + Number(g.evOn && arrival) + linesFor(g, arrival).length + Number(compared(g))
+        const fuels = fuelsOf(g)
+        const share = g.evOn && g.hybrid
+        const columns = 2 + fuels.length + Number(g.evOn) + Number(g.evOn && arrival) + Number(share)
+          + linesFor(g, arrival).length + Number(compared(g))
         return (
           <table className="holdings cars-table cars-days">
             <thead>
               <tr>
                 <th scope="col">Dag</th>
                 <th scope="col">Temp. kl.&nbsp;6&#8288;–&#8288;18</th>
-                {g.fuelOn && <th scope="col">{FUEL_WORD[g.fuelType]} kr/l</th>}
+                {fuels.map((f) => <th key={f} scope="col">{FUEL_WORD[f]} kr/l</th>)}
                 {g.evOn && <th scope="col">Strøm kr/kWh</th>}
                 {g.evOn && arrival && <th scope="col">Kl. 17 kr/kWh</th>}
+                {share && <th scope="col">På el</th>}
                 <CarHeads g={g} arrival={arrival} />
               </tr>
             </thead>
@@ -491,16 +559,17 @@ function DayTable({ days, groups, arrival }: { days: CarDay[]; groups: Group[]; 
                   {d.backfilled && !rows[i - 1]?.backfilled && (
                     <tr className="cars-split">
                       <th colSpan={columns} scope="rowgroup">
-                        Hentet bagud{g.fuelOn ? `: ${FUEL_WORD[g.fuelType].toLowerCase()} er EU's ugepris, ikke OK's` : ''}
+                        Hentet bagud{fuels.length ? `: ${fuels.map((f) => FUEL_WORD[f].toLowerCase()).join(' og ')} er EU's ugepris, ikke OK's` : ''}
                       </th>
                     </tr>
                   )}
                   <tr>
                     <th scope="row">{cap(shortDay(localDate(d.day)))}</th>
                     <td>{degrees(d.temp)}</td>
-                    {g.fuelOn && <td>{unit(g.fuelType === 'petrol' ? d.petrolPrice : d.dieselPrice)}</td>}
+                    {fuels.map((f) => <td key={f}>{unit(f === 'petrol' ? d.petrolPrice : d.dieselPrice)}</td>)}
                     {g.evOn && <td>{unit(second ? d.el2Smart : d.elSmart)}</td>}
                     {g.evOn && arrival && <td>{unit(second ? d.el2Arrival : d.elArrival)}</td>}
+                    {share && <td>{(second ? d.ev2Share : d.evShare) == null ? '–' : percent(second ? d.ev2Share : d.evShare)}</td>}
                     {linesFor(g, arrival).map((l) => <td key={l.car}>{money(d[l.car])}</td>)}
                     {compared(g) && <td className="cars-saved">{money(saving(d[g.fuel], d[g.ev]))}</td>}
                   </tr>
@@ -517,6 +586,7 @@ function DayTable({ days, groups, arrival }: { days: CarDay[]; groups: Group[]; 
       )}
       <p className="note">
         Kr. pr. 100 km med faste udgifter. Strøm er hvad en kWh kostede at lade gruppens elbil hjemme, med tariffer, afgift og moms.
+        {groups.some((g) => g.evOn && g.hybrid) && ' På el er den del af dagens km, en plugin-hybrid kørte på el.'}
       </p>
     </section>
   )
@@ -525,18 +595,31 @@ function DayTable({ days, groups, arrival }: { days: CarDay[]; groups: Group[]; 
 type Form = Record<keyof CarProfile, string | boolean>
 type Field = { key: keyof CarProfile; label: string; step?: string; text?: boolean }
 
-const TEXT: (keyof CarProfile)[] = ['evName', 'evModel', 'fuelName', 'fuelType', 'ev2Name', 'ev2Model', 'fuel2Name', 'fuel2Type']
-const CHARGING: Field[] = [
-  { key: 'chargerKw', label: 'Ladeboks, kW', step: '0.1' },
-  { key: 'chargeLoss', label: 'Ladetab, %', step: '1' },
-  { key: 'homeShare', label: 'Ladet hjemme, %', step: '5' },
+const TEXT: (keyof CarProfile)[] = ['evName', 'evModel', 'fuelName', 'fuelType', 'ev2Name', 'ev2Model', 'fuel2Name', 'fuel2Type',
+  'hybridName', 'hybridFuel', 'hybrid2Name', 'hybrid2Fuel']
+const HOME: Field[] = [{ key: 'chargerKw', label: 'Ladeboks hjemme, kW', step: '0.1' }]
+const AWAY: Field[] = [
+  { key: 'homeShare', label: 'Elbilerne ladet hjemme, %', step: '5' },
   { key: 'publicPrice', label: 'Pris ude, kr/kWh med moms', step: '0.05' },
 ]
 const NAME = 'Navn, fx mærke og model'
+const LOSS = 'Ladetab, % af strømmen fra måleren'
 const electric = (n: 'ev' | 'ev2'): Field[] => [
   { key: `${n}Name`, label: NAME, text: true },
   { key: `${n}Kwh`, label: 'Forbrug, kWh pr. 100 km i mildt vejr', step: '0.1' },
   { key: `${n}Battery`, label: 'Batteri, kWh man kan bruge', step: '1' },
+  { key: `${n}Loss`, label: LOSS, step: '1' },
+  { key: `${n}Fixed`, label: 'Faste udgifter, kr om året', step: '100' },
+]
+const hybridPower = (n: 'hybrid' | 'hybrid2'): Field[] => [
+  { key: `${n}Name`, label: NAME, text: true },
+  { key: `${n}Kwh`, label: 'Forbrug på el, kWh pr. 100 km i mildt vejr', step: '0.1' },
+  { key: `${n}Battery`, label: 'Batteri, kWh man kan bruge', step: '0.5' },
+  { key: `${n}Kw`, label: 'Bilens egen lader, kW', step: '0.1' },
+  { key: `${n}Loss`, label: LOSS, step: '1' },
+]
+const hybridFuel = (n: 'hybrid' | 'hybrid2'): Field[] => [
+  { key: `${n}KmL`, label: 'Kører, km/l når batteriet er brugt, i mildt vejr', step: '0.1' },
   { key: `${n}Fixed`, label: 'Faste udgifter, kr om året', step: '100' },
 ]
 const fuelFigures = (n: 'fuel' | 'fuel2'): Field[] => [
@@ -604,6 +687,15 @@ function Fields({ fields, form, set }: { fields: Field[]; form: Form; set: (key:
   )
 }
 
+function HeatPump({ name, form, set }: { name: keyof CarProfile; form: Form; set: (key: keyof CarProfile, value: boolean) => void }) {
+  return (
+    <label className="check">
+      <input type="checkbox" checked={Boolean(form[name])} onChange={(e) => set(name, e.target.checked)} />
+      Varmepumpe
+    </label>
+  )
+}
+
 /** A car on the page or not. Off, its figures are kept, and only left out. */
 function OnPage({ name, form, set }: { name: keyof CarProfile; form: Form; set: (key: keyof CarProfile, value: boolean) => void }) {
   return (
@@ -614,36 +706,57 @@ function OnPage({ name, form, set }: { name: keyof CarProfile; form: Form; set: 
   )
 }
 
-/** One group in the form: its km, its electric car and its fuel car. */
+/** One group in the form: its km a day, its electric car or plug-in hybrid, and its fuel car. */
 function GroupFields({ n, form, set, catalogue, onPick }: {
   n: 1 | 2; form: Form; catalogue: EvCatalogue | null
   set: (key: keyof CarProfile, value: string | boolean) => void
   onPick: (prefix: 'ev' | 'ev2') => (car: EvCatalogue['cars'][number]) => void
 }) {
   const ev = n === 1 ? 'ev' : 'ev2'
+  const hybrid = n === 1 ? 'hybrid' : 'hybrid2'
   const fuel = n === 1 ? 'fuel' : 'fuel2'
-  const km = n === 1 ? 'km' : 'km2'
+  const km = n === 1 ? 'kmDay' : 'kmDay2'
   const evOn = Boolean(form[`${ev}On`])
+  const isHybrid = Boolean(form[`${ev}Hybrid`])
   const fuelOn = Boolean(form[`${fuel}On`])
+  const perDay = Number(String(form[km]).trim().replace(',', '.'))
   return (
     <section className="cars-group">
       <h3>{n === 1 ? 'Primær bil' : 'Sekundær bil'}</h3>
       <div className="cars-pair">
         <fieldset className="cars-km">
           <legend>Kørsel</legend>
-          <Fields fields={[{ key: km, label: evOn && fuelOn ? 'Km om året, for begge biler' : 'Km om året', step: '500' }]} form={form} set={set} />
+          <Fields fields={[{ key: km, label: evOn && fuelOn ? 'Km om dagen, for begge biler' : 'Km om dagen', step: '1' }]} form={form} set={set} />
+          <p className="meta">{perDay > 0 ? `Hver dag året rundt: ${whole(perDay * 365)} km om året.` : 'Hver dag året rundt.'}</p>
         </fieldset>
         <fieldset>
-          <legend>Elbil</legend>
+          <legend>{isHybrid ? 'Plugin-hybrid' : 'Elbil'}</legend>
           <OnPage name={`${ev}On`} form={form} set={set} />
           {evOn && (
             <>
-              <EvPicker prefix={ev} form={form} catalogue={catalogue} onPick={onPick(ev)} />
-              <Fields fields={electric(ev)} form={form} set={set} />
               <label className="check">
-                <input type="checkbox" checked={Boolean(form[`${ev}HeatPump`])} onChange={(e) => set(`${ev}HeatPump`, e.target.checked)} />
-                Varmepumpe
+                <input type="checkbox" checked={isHybrid} onChange={(e) => set(`${ev}Hybrid`, e.target.checked)} />
+                Plugin-hybrid i stedet for elbil
               </label>
+              {isHybrid ? (
+                <>
+                  <Fields fields={hybridPower(hybrid)} form={form} set={set} />
+                  <HeatPump name={`${hybrid}HeatPump`} form={form} set={set} />
+                  <label>Brændstof, når batteriet er brugt
+                    <select value={String(form[`${hybrid}Fuel`])} onChange={(e) => set(`${hybrid}Fuel`, e.target.value)}>
+                      <option value="petrol">Benzin</option>
+                      <option value="diesel">Diesel</option>
+                    </select>
+                  </label>
+                  <Fields fields={hybridFuel(hybrid)} form={form} set={set} />
+                </>
+              ) : (
+                <>
+                  <EvPicker prefix={ev} form={form} catalogue={catalogue} onPick={onPick(ev)} />
+                  <Fields fields={electric(ev)} form={form} set={set} />
+                  <HeatPump name={`${ev}HeatPump`} form={form} set={set} />
+                </>
+              )}
             </>
           )}
         </fieldset>
@@ -721,12 +834,16 @@ function CarDialog({ log, catalogue, onSaved, onClose }: {
     onClose()
   }
 
+  const anyEv = (['ev', 'ev2'] as const).some((e) => form[`${e}On`] && !form[`${e}Hybrid`])
+  const anyHybrid = (['ev', 'ev2'] as const).some((e) => form[`${e}On`] && form[`${e}Hybrid`])
   return (
     <Dialog title="Dine biler" wide className="cars-dialog" onClose={onClose}>
       <p className="note">
         {log.customised ? 'Dine egne tal. ' : 'Typiske biler, til du retter dem til jeres egne. '}
-        Hver person har sine egne. I hver gruppe kører elbilen og brændstofbilen de samme km om året, så forskellen er bilernes egen.
+        Hver person har sine egne. I hver gruppe kører elbilen og brændstofbilen de samme km om dagen, så forskellen er bilernes egen.
         Faste udgifter er ejerafgift, forsikring, service og dæk om året: de fordeles på gruppens km og ligger i prisen pr. 100 km.
+        Forbruget af strøm er fra batteriet, som bilens computer viser det. Et WLTP-tal er målt fra stikkontakten og har ladetabet
+        med, så sæt ladetabet til 0, hvis du skriver det ind.
       </p>
       {/* The steps are for the arrows only: 72.5 kWh or 4350 kr are fine, and the server says what is not. */}
       <form className="cars-form" onSubmit={save} noValidate>
@@ -736,10 +853,16 @@ function CarDialog({ log, catalogue, onSaved, onClose }: {
           ))}
         </div>
         <fieldset>
-          <legend>Opladning, for begge elbiler</legend>
+          <legend>Opladning</legend>
           <div className="cars-charging">
-            <Fields fields={CHARGING} form={form} set={set} />
+            <Fields fields={anyEv ? [...HOME, ...AWAY] : HOME} form={form} set={set} />
           </div>
+          {anyHybrid && (
+            <p className="meta">
+              En plugin-hybrid lader kun hjemme, i de billigste timer fra kl. 17 til 6, med sin egen lader eller ladeboksen,
+              hvis den er langsommere.
+            </p>
+          )}
         </fieldset>
         <div className="dialog-actions">
           {log.customised && <button type="button" className="danger" onClick={() => void typical()}>Brug typiske biler</button>}
@@ -755,20 +878,38 @@ function CarDialog({ log, catalogue, onSaved, onClose }: {
 function HowItIsCounted({ log, catalogue }: { log: CarLog; catalogue: EvCatalogue | null }) {
   const markup = log.markup ? `, ${one(log.markup)} øre i tillæg til elselskabet` : ''
   const listed = catalogue?.updatedAt ? new Date(catalogue.updatedAt) : null
+  const hybrids = groupsOf(log.profile).some((g) => g.evOn && g.hybrid)
   return (
     <section className="cars-panel cars-how">
       <h2>Sådan regnes det</h2>
       <ul>
         <li>
-          Hver gruppe sammenligner en elbil og en brændstofbil, der kører de samme km om året: den primære bil og, hvis den er med,
-          den sekundære. Elbilen sparer er brændstofbilens pris minus elbilens.
+          Hver gruppe sammenligner en elbil og en brændstofbil, der kører de samme km om dagen, hver dag året rundt: den primære
+          bil og, hvis den er med, den sekundære. Elbilen sparer er brændstofbilens pris minus elbilens. Gruppens elbil kan også
+          være en plugin-hybrid.
         </li>
         <li>Benzin og diesel: OK&apos;s pumpepris, som er den samme på alle deres stationer, set hver time og regnet som dagens gennemsnit.</li>
         <li>
           Strøm: spotprisen time for time i {log.area}, plus {log.tariff || 'netselskabets tarif (vælges under Admin → Opsætning → Bilregnskab)'},
-          Energinets net- og systemtarif og elafgiften{markup}, med moms. Smart opladning lader i de billigste timer mellem kl. 17 og 7.
-          Ved hjemkomst lader bilen fra kl. 17, hvor nettariffen er højest. Hver elbil lader til sine egne km.
+          Energinets net- og systemtarif og elafgiften{markup}, med moms. Smart opladning lader i de billigste timer mellem kl. 17 og 7,
+          en plugin-hybrid mellem kl. 17 og 6. Ved hjemkomst lader bilen fra kl. 17, hvor nettariffen er højest. Hver bil lader til
+          sine egne km om dagen.
         </li>
+        <li>
+          Ladetab: den del af strømmen fra måleren, der ikke når frem til batteriet, som{' '}
+          <a href={ADAC_LOSS} target="_blank" rel="noopener noreferrer">ADAC</a> regner det. ADAC målte i august 2026 5,1–7,0 % ved en
+          ladeboks på 11 kW, 8,0–12,8 % ved 4,1 kW og 12,7–24,2 % i en almindelig stikkontakt, med batteriet på 20–30 °C; i kulde går
+          mere til at varme det. Hver bil har sit eget, som standard 10 % for en elbil og 14 % for en plugin-hybrid, der lader
+          langsommere. Forbruget er fra batteriet: et WLTP-tal er målt fra stikkontakten og har tabet med.
+        </li>
+        {hybrids && (
+          <li>
+            Plugin-hybrid: den lader hjemme hver nat i de billigste timer fra kl. 17 til 6, med sin egen lader eller ladeboksen,
+            hvis den er langsommere, og kører på el, til batteriet er brugt. Af gruppens km om dagen kører den sin rækkevidde på el
+            og resten på benzin eller diesel, som bruger 6 % mere ved −5 °C som brændstofbilernes. Kulden giver den kortere rækkevidde
+            på el, som en elbil. Hver dag er ens, så en lang tur, hvor den kører længere på brændstof, er ikke med.
+          </li>
+        )}
         <li>
           Kulde: en elbil kører kortere i koldt vejr, fordi den varmer kabinen op med batteriet, og et koldt batteri tager mindre strøm tilbage.
           Her følger den Recurrents undersøgelse af over 59.000 elbiler af 39 modeller
@@ -780,8 +921,9 @@ function HowItIsCounted({ log, catalogue }: { log: CarLog; catalogue: EvCatalogu
           motorens spildvarme og bruger 6 % mere ved −5 °C; det er et skøn.
         </li>
         <li>
-          Faste udgifter fordeles på gruppens km om året og ligger i prisen pr. 100 km hver dag: 10.000 kr om året
-          på 15.000 km er 67 kr pr. 100 km. Jo flere km, jo mindre pr. km. I hvad kørslen har kostet tæller de én gang.
+          Faste udgifter fordeles på gruppens km om året, 365 dage med dens km om dagen, og ligger i prisen pr. 100 km hver dag:
+          10.000 kr om året ved 100 km om dagen, 36.500 km, er 27 kr pr. 100 km. Jo flere km, jo mindre pr. km. I hvad kørslen har
+          kostet tæller de én gang.
         </li>
         <li>
           Temperaturen er middel af timerne fra kl. 6 til 18 hjemme, når bilerne kører, fra Open-Meteo. For i dag er resten af
@@ -802,7 +944,8 @@ function HowItIsCounted({ log, catalogue }: { log: CarLog; catalogue: EvCatalogu
         <li>
           Listen over elbiler er fra <a href={OPEN_EV_DATA} target="_blank" rel="noopener noreferrer">Open EV Data ({OPEN_EV_DATA})</a>
           {listed && `, med data fra ${monthName(listed)} ${listed.getFullYear()}`}.
-          Dens forbrug er et gennemsnit fra virkelig kørsel, så det kan ligge lidt over forbruget i mildt vejr.
+          Dens forbrug er et gennemsnit fra virkelig kørsel, så det kan ligge lidt over forbruget i mildt vejr. Den siger ikke, om
+          det er målt fra batteriet eller stikkontakten; her regnes det fra batteriet. Den har ingen plugin-hybrider.
         </li>
       </ul>
       {!!log.sources.length && (
@@ -851,7 +994,8 @@ export function Cars({ onAuthLost }: { onAuthLost: () => void }) {
   const values = log.days.flatMap((d) => groups.flatMap((g) => linesFor(g, arrival).map((l) => d[l.car])))
   const top = Math.max(10, ...values.filter((v): v is number => v != null)) * 1.1
   const what = groups.length > 1 ? 'den primære og den sekundære bil' : groups[0]?.n === 2 ? 'den sekundære bil' : 'den primære bil'
-  const text = `Hvad 100 km koster i en elbil og en brændstofbil, for ${what}, dag for dag`
+  const electricWord = groups.some((g) => g.evOn && g.hybrid) ? 'en elbil eller plugin-hybrid' : 'en elbil'
+  const text = `Hvad 100 km koster i ${electricWord} og en brændstofbil, for ${what}, dag for dag`
     + (log.since ? ` siden ${fullDate(localDate(log.since))}.` : '.')
     + (log.since && log.loggedSince && log.since < log.loggedSince
       ? ` Logget fra ${fullDate(localDate(log.loggedSince))}, dagene før er hentet bagud.` : '')

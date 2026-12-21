@@ -1,23 +1,31 @@
 import { describe, expect, it } from 'vitest'
 import type { CarDay, CarMonth, CarProfile, CarSource } from '../core/types'
 import {
-  compared, costSoFar, fetchedAfterwards, groupsOf, linesFor, monthDays, monthSpan, monthsOf, periodDays, runs, savedInMonth,
-  savedSoFar, saving, savingWords, stillMissing,
+  compared, costSoFar, evWord, fetchedAfterwards, fuelsOf, groupsOf, kmText, linesFor, monthDays, monthSpan, monthsOf, periodDays,
+  runs, savedInMonth, savedSoFar, saving, savingWords, stillMissing,
 } from './Cars'
 
 const day = (date: string, ev: number | null, fuel: number | null = 80, backfilled = false): CarDay => ({
   day: date, backfilled, filled: backfilled ? ['temp', 'spot', 'fuel'] : [], fuelWeek: backfilled ? '2026-11-30' : null, temp: 0, rain: 0, snow: 0, petrolPrice: 13.5, dieselPrice: 12.3, spot: 0.5, elSmart: 1, elArrival: 3,
   el2Smart: 1, el2Arrival: 3, evKwh: 20, evCold: 0.1, rangeKm: 300, ev2Kwh: 17, ev2Cold: 0.15, range2Km: 280,
+  evShare: null, evPower: null, evFuel: null, ev2Share: null, ev2Power: null, ev2Fuel: null,
   fuelCold: 0.03, ev, evArrival: 50, fuel, ev2: 30, ev2Arrival: 45, fuel2: 60,
 })
 
-const profile: CarProfile = {
-  km: 36500, evOn: true, evName: 'Volkswagen ID.4 1st', evModel: '', evKwh: 18.8, evBattery: 77, evHeatPump: true, evFixed: 0,
+const hybrid = (n: '' | '2') => ({
+  [`hybrid${n}Name`]: 'Ford Kuga PHEV', [`hybrid${n}Kwh`]: 18, [`hybrid${n}Battery`]: 12, [`hybrid${n}HeatPump`]: false,
+  [`hybrid${n}Kw`]: 3.7, [`hybrid${n}Loss`]: 14, [`hybrid${n}Fuel`]: 'petrol', [`hybrid${n}KmL`]: 18, [`hybrid${n}Fixed`]: 0,
+})
+
+const profile = {
+  kmDay: 100, evOn: true, evHybrid: false, evName: 'Volkswagen ID.4 1st', evModel: '', evKwh: 18.8, evBattery: 77, evHeatPump: true,
+  evLoss: 10, evFixed: 0, ...hybrid(''),
   fuelOn: true, fuelName: 'Volvo CX60 2.0', fuelType: 'diesel', fuelKmL: 18, fuelFixed: 5600,
-  km2: 7300, ev2On: true, ev2Name: 'CUPRA Born 170 kW - 77 kWh', ev2Model: '', ev2Kwh: 16.7, ev2Battery: 77,
-  ev2HeatPump: false, ev2Fixed: 0, fuel2On: true, fuel2Name: 'Toyota Yaris 1.3', fuel2Type: 'petrol', fuel2KmL: 18, fuel2Fixed: 2000,
-  chargerKw: 11, chargeLoss: 10, homeShare: 90, publicPrice: 3.5,
-}
+  kmDay2: 20, ev2On: true, ev2Hybrid: false, ev2Name: 'CUPRA Born 170 kW - 77 kWh', ev2Model: '', ev2Kwh: 16.7, ev2Battery: 77,
+  ev2HeatPump: false, ev2Loss: 10, ev2Fixed: 0, ...hybrid('2'),
+  fuel2On: true, fuel2Name: 'Toyota Yaris 1.3', fuel2Type: 'petrol', fuel2KmL: 18, fuel2Fixed: 2000,
+  chargerKw: 11, homeShare: 90, publicPrice: 3.5,
+} as CarProfile
 
 describe('the chart of the log', () => {
   it('breaks a line where a day has no price rather than joining across it', () => {
@@ -31,8 +39,8 @@ describe('the chart of the log', () => {
 describe('the two groups', () => {
   it('puts the primary car first and the secondary after it, each an electric and a fuel car at one km', () => {
     const [primary, secondary] = groupsOf(profile)
-    expect(primary).toMatchObject({ n: 1, title: 'Primær bil', km: 36500, ev: 'ev', fuel: 'fuel', fuelType: 'diesel' })
-    expect(secondary).toMatchObject({ n: 2, title: 'Sekundær bil', km: 7300, ev: 'ev2', fuel: 'fuel2', fuelType: 'petrol' })
+    expect(primary).toMatchObject({ n: 1, title: 'Primær bil', kmDay: 100, ev: 'ev', fuel: 'fuel', fuelType: 'diesel', hybrid: false })
+    expect(secondary).toMatchObject({ n: 2, title: 'Sekundær bil', kmDay: 20, ev: 'ev2', fuel: 'fuel2', fuelType: 'petrol' })
     expect(groupsOf({ ...profile, ev2On: false, fuel2On: false })).toHaveLength(1)
   })
 
@@ -70,6 +78,38 @@ describe('the two groups', () => {
     expect(savingWords(-2.4)).toBe('Elbilen koster 2 kr mere pr. 100 km.')
     expect(savingWords(0.2)).toBe('Elbilen og brændstofbilen koster det samme pr. 100 km.')
     expect(savingWords(null)).toBe('Forskellen kommer, når begge priser er hentet.')
+  })
+})
+
+describe('a plug-in hybrid in the electric car\'s place', () => {
+  it('is drawn and named as the group\'s electric car, with its own name', () => {
+    const [, secondary] = groupsOf({ ...profile, ev2Hybrid: true })
+    expect(secondary).toMatchObject({ hybrid: true, evName: 'Ford Kuga PHEV', hybridFuel: 'petrol', ev: 'ev2' })
+    expect(linesFor(secondary, true).map((l) => [l.car, l.name])).toEqual([
+      ['ev2', 'Ford Kuga PHEV'], ['ev2Arrival', 'Ford Kuga PHEV, lader kl. 17'], ['fuel2', 'Toyota Yaris 1.3']])
+    expect(groupsOf(profile)[1].evName).toBe('CUPRA Born 170 kW - 77 kWh')       // the electric car's figures are kept
+  })
+
+  it('says the difference from the hybrid\'s side', () => {
+    const [primary] = groupsOf({ ...profile, evHybrid: true })
+    expect(evWord(primary)).toBe('Plugin-hybriden')
+    expect(savingWords(12.4, ' i dag', evWord(primary))).toBe('Plugin-hybriden sparer 12 kr pr. 100 km i dag.')
+    expect(savingWords(0.1, '', evWord(groupsOf(profile)[0]))).toBe('Elbilen og brændstofbilen koster det samme pr. 100 km.')
+  })
+
+  it('has a price column for each fuel of the group, its own when it differs from the fuel car\'s', () => {
+    const [primary, secondary] = groupsOf({ ...profile, evHybrid: true, ev2Hybrid: true })
+    expect(fuelsOf(primary)).toEqual(['diesel', 'petrol'])
+    expect(fuelsOf(secondary)).toEqual(['petrol'])
+    expect(fuelsOf(groupsOf(profile)[0])).toEqual(['diesel'])
+    expect(fuelsOf(groupsOf({ ...profile, evHybrid: true, fuelOn: false })[0])).toEqual(['petrol'])
+  })
+})
+
+describe('km a day', () => {
+  it('shows a whole number whole and a converted year with its decimal', () => {
+    expect(kmText(100)).toBe('100')
+    expect(kmText(41.1)).toBe('41,1')
   })
 })
 

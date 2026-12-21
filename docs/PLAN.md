@@ -1,6 +1,6 @@
 # SLQ Dashboard: plan and status
 
-Last updated 2026-12-09. Read this before changing anything.
+Last updated 2026-12-21. Read this before changing anything.
 
 ## Decided by Søren (2026-11-06, 2026-12-06)
 
@@ -26,6 +26,8 @@ Last updated 2026-12-09. Read this before changing anything.
 | Bilregnskab, 2026-12-09, 15:50 | On 0.16.0's first run the electric cars had no price for the half year ("Betyder det ikke at det ikke kunne hentes?"), and "så skal man kunne gå baglæns pr måned i grafen (perioden)": the chart a month at a time from 0.16.1 |
 | Bilregnskab, 2026-12-09, 16:18 | "Kan du udvide til at data hente længere tilbage?": how far is Admin's choice from 0.17.0, "Hent bagud" (half a year to five years), two years at first |
 | Bilregnskab, 2026-12-09, 16:41 | After 0.17.0 the months it added had temperature and fuel but no electric car ("Det virker til at noget mangler"): their spot prices waited, most likely on a 429 for DayAheadPrices, asked several times that day, and Elspotprices waited with it. From 0.17.1 each dataset fetches and waits on its own |
+| Bilregnskab, 2026-12-21, 06:01 | "Har vi glemt at tænke over ladetabet, når man overfører energi?": it was in, 10 % for both electric cars on top of the battery's kWh. From 0.18.0 each car has its own, counted as ADAC counts it, a share of the power from the grid. And "en plugin hybrid ind som elbil", charged with "elprisen til hjemmeopladning i de billigste timer efter kl 17 og inden kl 06 næste morgen" |
+| Bilregnskab, 2026-12-21, 06:18 | "justere længden en primær bil kører om dagen, og det samme ved sekundær bilen. Sekundær bilen skal standard stå til 50km. primær bil til 100 km". Asked whether it replaces km a year or comes beside it, he chose to replace it: the year is 365 such days, and saved km a year became km a day |
 | Target | Desktop PCs. Phones only have to work |
 | Platform | A new system of its own, in its own Proxmox container |
 | FamilyLog | The new system reads FamilyLog through an API. It can search, never post |
@@ -72,7 +74,7 @@ section registry, `update.sh`), same as SLQ Hub and FamilyLog.
 | Musik | Built (0.9.0) against Y2KMusicServer 1.2.1's own code, run against a stand-in: what plays, play, pause with a fade, next, volume, a playlist now, cast speakers, and the sound in the browser |
 | Printere | Built. One MQTT connection per printer, read only. Run against `tools/mock_printer.py`, never a real printer |
 | Kameraer | Built. Pictures every 5 seconds, live video in H.264 through the login, go2rtc behind it. Run in Chrome against real go2rtc and an RTSP test source, never a real C200 |
-| Bilregnskab | Built (0.11.0): a row a day from the first day, the costs worked out with each person's cars. Two electric cars since 0.12.0, picked from Open EV Data's list or typed in. Fixed costs in the price per 100 km since 0.13.0. Since 0.14.0 two groups, primary and secondary, each an electric car against a petrol or diesel car at one km a year, and what the electric car saves. Since 0.16.0 the months before the log began are fetched once, two years by default since 0.17.0 (Admin: half a year to five). Run against stand-ins; the sources' answers were read from the real services when it was built |
+| Bilregnskab | Built (0.11.0): a row a day from the first day, the costs worked out with each person's cars. Two electric cars since 0.12.0, picked from Open EV Data's list or typed in. Fixed costs in the price per 100 km since 0.13.0. Since 0.14.0 two groups, primary and secondary, each an electric car against a petrol or diesel car at one km a year, and what the electric car saves. Since 0.16.0 the months before the log began are fetched once, two years by default since 0.17.0 (Admin: half a year to five). Since 0.18.0 km a day in place of km a year (100 and 50 at first), a charging loss per car as ADAC counts it, and a plug-in hybrid can take a group's electric car's place. Run against stand-ins; the sources' answers were read from the real services when it was built |
 | Aktier | Works from Nordnet's CSV export, run on a real one: holdings, average cost, dividends and results per year, and the week as one line for all holdings with a sparkline for each. Prices from Yahoo, run on the real holdings: 10 of 11 found |
 
 ### How Printere and Kameraer work
@@ -227,7 +229,7 @@ skip their turns. Nothing is deleted, and who was given it is kept for when it c
 Kalender and FamilyLog still write to LogMyLife while it is off, so it has everything when
 it is turned on. A new install starts with SLQ DL and LogMyLife off.
 
-## Bilregnskab (0.11.0, two groups since 0.14.0, half a year back since 0.16.0)
+## Bilregnskab (0.11.0, two groups since 0.14.0, half a year back since 0.16.0, km a day and plug-in hybrids since 0.18.0)
 What 100 km costs in an electric car and a fuel car, for a primary and a secondary car, day by
 day from the day the section first ran, and the half year before it fetched afterwards. A row a day (`car_days`) keeps the raw figures: the pump
 prices seen through the day, the mean temperature at home, and the 24 hours' spot prices and
@@ -236,7 +238,7 @@ corrected car corrects the whole log. Each person has their own cars.
 
 - **Groups (0.14.0).** The primary and the secondary group (`km`, `ev*`, `fuel*`; `km2`, `ev2*`,
   `fuel2*`) each have an electric car and a fuel car, running on petrol or diesel as chosen
-  (`fuelType`), driven the same km a year: so the difference is the cars' own, and the page shows
+  (`fuelType`), driven the same km a day: so the difference is the cars' own, and the page shows
   it as what the electric car saves (the fuel car's price less the electric car's; less than
   nothing when the electric car costs more), today, on average since the log began and as kr a
   year, so far, and per month. Each car is on the page or not (`evOn`, `fuelOn`, `ev2On`,
@@ -247,9 +249,9 @@ corrected car corrects the whole log. Each person has their own cars.
   phone ("så det passer med venstre / højre"): each has its tiles, its chart on an axis both
   share, and its own table of what the driving cost and of the days, with a line between the
   columns and the figures centred. Both groups' electric
-  cars share the charging settings. Until they are changed, typical cars: 17 and 15 kWh per 100 km
-  (the first with a heat pump), petrol at 18 and diesel at 22 km/l in mild weather, 15,000 and
-  10,000 km a year. Petrol and diesel are given in km/l, as Danes give them (Søren: "Lav
+  cars share the charger at home. Until they are changed, typical cars: 17 and 15 kWh per 100 km
+  (the first with a heat pump), petrol at 18 and diesel at 22 km/l in mild weather, 100 and 50 km
+  a day (15,000 and 10,000 km a year until 0.18). Petrol and diesel are given in km/l, as Danes give them (Søren: "Lav
   indstilling om til km/L"). The cars of 0.11 to 0.13 were two electric cars, a petrol and a
   diesel car each on its own: of a saved profile the electric cars are kept, as their keys did not
   change, and the rest starts as the typical cars, as Søren writes his in again; a page still
@@ -277,7 +279,8 @@ corrected car corrects the whole log. Each person has their own cars.
   saved, a refusal keeps it open with the reason, a car switched off folds its figures away (they
   are kept), and its buttons stay in view while it scrolls.
 - **Km and fixed costs (0.13.0).** A car's fixed costs, kr a year, are spread on its group's km
-  and are in its price per 100 km every day: 10,000 kr over 15,000 km is 67 kr per 100 km, so
+  (since 0.18.0 a year of its km a day) and are in its price per 100 km every day: 10,000 kr over
+  15,000 km is 67 kr per 100 km, so
   more km make each one cheaper, and a change of km or fixed costs moves the whole log. Until 0.12
   the price per 100 km was the power or fuel alone, and the fixed costs counted only in what the
   driving cost, which is why the chart did not move when they changed. What the driving cost
@@ -298,7 +301,7 @@ corrected car corrects the whole log. Each person has their own cars.
   transmission and system tariffs and the tax on power, 0.8 øre/kWh in 2026–27. The chosen
   tariff's rows are asked for once a day and kept over a restart. The power company's own
   addition is a number in Admin. All with 25 % VAT. Two ways to charge, side by side: in
-  the cheapest hours the car is at home (17–07), and at once on coming home at 17, when
+  the cheapest hours the car is at home (17–07; a plug-in hybrid 17–06), and at once on coming home at 17, when
   Tarifmodel 3.0's peak tariff is on: a dashed line per electric car, shown when
   asked for (the choice is the browser's). Both electric cars share the charger at home, and each
   pays for its own kWh. Fixed fees per month do not depend on the kWh and are left out.
@@ -313,6 +316,47 @@ corrected car corrects the whole log. Each person has their own cars.
   which kept 84 % at 0 °C against the study's 78. Petrol and diesel use 6 % more at −5 °C, an
   estimate. The page says where the figures come from, and each electric car's tile says what
   the cold adds today.
+- **Charging loss (0.18.0).** Søren asked whether the loss on the way from the meter to the battery
+  had been forgotten. It had not: 10 %, one for both electric cars, put on top of the battery's kWh
+  (x 1.10). ADAC counts it as the share of the power taken from the grid that is not there to drive
+  on ("jede Energie, die dem Stromnetz entnommen wird, aber nicht zum Fahren zur Verfügung steht";
+  6 August 2026: 5.1–7.0 % at an 11 kW charger, 8.0–12.8 % at 4.1 kW, 12.7–24.2 % at a household
+  socket, the battery at 20–30 °C to begin with; heating a cold battery took 2–8 % more in its DC
+  test). So the meter's kWh are now the battery's divided by what is left: 10 % is x 1.111, and an
+  electric car costs about 1 % more than in 0.17. It depends on the car and how fast it charges, so
+  each car has its own (`evLoss`, `ev2Loss`, `hybridLoss`, `hybrid2Loss`; a saved `chargeLoss` goes
+  to both electric cars): 10 % for an electric car and 14 % for a plug-in hybrid at first, above
+  ADAC's warm-battery figures for 11 and 4.1 kW. The consumption is the battery's, as the car's
+  computer shows it. A WLTP figure is measured from the socket and has the loss in it (WLTP's
+  consumption is the energy recharged from the mains), so with one the loss is 0, as the form says.
+  Open EV Data does not say which its figures are; the page says so and takes them as the battery's.
+- **Plug-in hybrid (0.18.0).** "Jeg vil også have muligheden for at sætte en plugin hybrid ind som
+  elbil", charged at home "i de billigste timer efter kl 17 og inden kl 06 næste morgen". Each
+  group's electric car can be its plug-in hybrid instead (`evHybrid`, `ev2Hybrid`), with figures of
+  its own (`hybrid*`: name, kWh per 100 km on power at the battery, usable battery, heat pump, its own
+  charger in kW, loss, petrol or diesel, km/l once the battery is used, fixed costs), so switching
+  back finds the electric car's figures as they were. Open EV Data has no plug-in hybrids, so they
+  are typed in. It charges only at home, every night, in the cheapest hours from 17:00 to 06:00 (an
+  electric car until 07:00, as before), at its own charger's pace or the charger at home's,
+  whichever is lower: most charge at 3.3 to 3.7 kW, so they take more hours and more of the dearer
+  ones. Of the group's km a day it drives its range on power that day and the rest on its fuel, at
+  the fuel cars' cold; the cold shortens its range as an electric car's (`RANGE_KEPT`), so its share
+  falls in winter. Every day is the same day, so a trip longer than the others, which would run on
+  fuel for longer, is not in it. Before km a day came, WLTP's utility factor was considered
+  (Regulation (EU) 2017/1151, Annex XXI, Sub-Annex 8, Appendix 5: 75 % on power at 50 km of range for
+  a car charged every day, from Europeans' trips); with the person's own km a day, the range against
+  that day is the plain reading of their figures. Studies of real use find less than the curve, as
+  many are not charged every day (ICCT and Fraunhofer ISI, June 2022: 45–49 % for private cars). Its
+  line is the group's electric car's. The page says "Plugin-hybriden" and "Hybriden sparer" where it
+  says "Elbilen" of an electric car, its tile splits the power from the fuel, and the day table has
+  its share on power and the price of each fuel in the group.
+- **Km a day (0.18.0).** "Lav desuden også en mulighed for hvor man kan justere længden en primær
+  bil kører om dagen, og det samme ved sekundær bilen. Sekundær bilen skal standard stå til 50km.
+  primær bil til 100 km." Asked, he chose it in place of km a year: `kmDay` and `kmDay2`, 1 to 1000,
+  every day of the year (100 km a day is 36,500 km a year, which the form says under the field). The
+  fixed costs are spread on the year, what the driving cost counts the day's km, and each car charges
+  for them every night. Saved km a year became km a day (15,000 is 41.1), and a page open from before
+  is asked to reload; the cars are kept.
 - **Temperature.** Open-Meteo, the hours of the last week and today at home, every three hours;
   the logged days of the last week get their final hours. Each hour is kept (`temp_hours`, since
   0.15.2) with the day's mean, and the cold is worked out from the mean from 06:00 to 18:00, when
@@ -377,7 +421,7 @@ corrected car corrects the whole log. Each person has their own cars.
 
 The page shows, per group, today's cost per 100 km in each car, each electric car's range on a
 charge and what the electric car saves; a chart day by day; what the logged days cost at the
-group's km a year and a whole month by month's average; the log as a table; the cars; and how it
+group's km a day and a whole month by month's average; the log as a table; the cars; and how it
 is counted with each source's status. The colours are by kind, the same in both groups: the
 electric car the dataviz palette's first slot and the fuel car its second, checked per theme on
 its panel. The fuel car's sits below 3:1 on the light panels, so the legend names each line, the
@@ -415,6 +459,9 @@ electric car saves.
   broadcast's code was read in both.
 - The Madplan against a real FamilyLog: FamilyLog's own tests on the branch, and a stand-in.
 - Bilregnskab's job against the real sources: OK's API, DatahubPricelist and Open-Meteo answered as the stand-ins do when it was built, but the job itself ran only against those. Which grid company the home has is Søren's to choose in Admin.
+- 0.18.0 (km a day, a loss per car, plug-in hybrids) ran against the stand-ins only. On CT 109 the
+  saved cars' km a year became km a day (15,000 a year is 41.1 a day): the page shows them so until
+  they are changed to 100 and 50, or what the cars drive.
 - Why 0.16.0's first run on CT 109 gave the half year no spot prices was not seen from here. The
   likely reason is a 429: Energi Data Service's guide says "1 request per Update Frequency", one a
   day for DayAheadPrices, which DK live had used. The page now says what is missing and when it is

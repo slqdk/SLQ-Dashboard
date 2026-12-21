@@ -5,7 +5,7 @@ import { useNow, usePoll } from '../core/usePoll'
 import type { Overview as Data, User } from '../core/types'
 import { DayBand } from './DayBand'
 import { CameraFrame } from '../sections/Cameras'
-import { LineKey, saving, savingWords } from '../sections/Cars'
+import { evWord, kmText, LineKey, saving, savingWords } from '../sections/Cars'
 import { factWhen, MonologueList } from '../sections/LateNight'
 import { MadplanDays } from '../sections/Madplan'
 import { MusicBar } from '../sections/Music'
@@ -205,18 +205,20 @@ export function Overview({ user, theme, onAuthLost }: { user: User; theme: strin
                   {b.cars.day ? (
                     <>
                       {([
-                        { title: 'Primær bil', km: b.cars.km, ev: b.cars.ev, fuel: b.cars.fuel, evOn: b.cars.on?.ev ?? true,
-                          fuelOn: b.cars.on?.fuel ?? true, evName: b.cars.names?.ev ?? 'Elbil', fuelName: b.cars.names?.fuel ?? 'Brændstofbil' },
-                        { title: 'Sekundær bil', km: b.cars.km2, ev: b.cars.ev2, fuel: b.cars.fuel2, evOn: b.cars.on?.ev2 ?? true,
-                          fuelOn: b.cars.on?.fuel2 ?? true, evName: b.cars.names?.ev2 ?? 'Elbil', fuelName: b.cars.names?.fuel2 ?? 'Brændstofbil' },
+                        { title: 'Primær bil', kmDay: b.cars.kmDay, ev: b.cars.ev, fuel: b.cars.fuel, evOn: b.cars.on?.ev ?? true,
+                          fuelOn: b.cars.on?.fuel ?? true, evName: b.cars.names?.ev ?? 'Elbil', fuelName: b.cars.names?.fuel ?? 'Brændstofbil',
+                          hybrid: b.cars.hybrid?.ev ?? false },
+                        { title: 'Sekundær bil', kmDay: b.cars.kmDay2, ev: b.cars.ev2, fuel: b.cars.fuel2, evOn: b.cars.on?.ev2 ?? true,
+                          fuelOn: b.cars.on?.fuel2 ?? true, evName: b.cars.names?.ev2 ?? 'Elbil', fuelName: b.cars.names?.fuel2 ?? 'Brændstofbil',
+                          hybrid: b.cars.hybrid?.ev2 ?? false },
                       ]).filter((g) => g.evOn || g.fuelOn).map((g) => (
                         <div key={g.title} className="cars-mini">
-                          <p className="cars-mini-head">{g.title}{g.km ? `, ${whole(g.km)} km om året` : ''}</p>
+                          <p className="cars-mini-head">{g.title}{g.kmDay ? `, ${kmText(g.kmDay)} km om dagen` : ''}</p>
                           <dl className="mix cars-mix">
                             {g.evOn && <><dt><LineKey colour="ev" />{g.evName}</dt><dd>{carKr(g.ev)}</dd></>}
                             {g.fuelOn && <><dt><LineKey colour="fuel" />{g.fuelName}</dt><dd>{carKr(g.fuel)}</dd></>}
                           </dl>
-                          {g.evOn && g.fuelOn && <p className="cars-mini-diff">{savingWords(saving(g.fuel, g.ev))}</p>}
+                          {g.evOn && g.fuelOn && <p className="cars-mini-diff">{savingWords(saving(g.fuel, g.ev), '', evWord(g))}</p>}
                         </div>
                       ))}
                       <p className="note">

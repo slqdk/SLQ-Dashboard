@@ -1547,10 +1547,18 @@ def test_nothing_priced_yet_says_so(fresh_db):
     assert prices.week([], _TODAY) is None
 
 
+def _quoted_day():
+    """The day the fake prices are from: two days ago, within the 40 days the job keeps."""
+    return date.today() - timedelta(days=2)
+
+
 def _yahoo(monkeypatch, listings):
-    """Stands in for the two endpoints. `listings` is {isin: [(symbol, currency)]}."""
+    """Stands in for the two endpoints. `listings` is {isin: [(symbol, currency)]}. The prices are
+    09:00 and 10:00 Danish time two days ago, and a gap the next morning."""
     from app.sections.aktier import prices
     asked = []
+    day = _quoted_day()
+    nine = int(datetime(day.year, day.month, day.day, 8, tzinfo=timezone.utc).timestamp())
     symbols = {s: c for found in listings.values() for s, c in found}
 
     def get(url, params):
@@ -1559,7 +1567,7 @@ def _yahoo(monkeypatch, listings):
             return {"quotes": [{"symbol": s} for s, _c in listings.get(params["q"], [])]}
         symbol = url.rsplit("/", 1)[1]
         return {"chart": {"result": [{"meta": {"currency": symbols.get(symbol, "DKK"), "gmtoffset": 3600},
-                                      "timestamp": [1793865600, 1793869200, 1793955600],
+                                      "timestamp": [nine, nine + 3600, nine + 25 * 3600],
                                       "indicators": {"quote": [{"close": [10.0, 11.0, None]}]}}]}}
 
     monkeypatch.setattr(prices, "_get", get)
@@ -1576,7 +1584,7 @@ def test_the_listing_in_the_right_currency_is_chosen(fresh_db, monkeypatch):
 def test_the_last_price_of_a_day_counts_and_gaps_are_skipped(fresh_db, monkeypatch):
     from app.sections.aktier import prices
     _yahoo(monkeypatch, {})
-    assert prices.closes("X")[1] == {"2026-11-05": 11.0}
+    assert prices.closes("X")[1] == {_quoted_day().isoformat(): 11.0}
 
 
 def test_the_job_prices_what_is_held_and_says_what_it_cannot(client, monkeypatch):
