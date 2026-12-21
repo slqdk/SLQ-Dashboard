@@ -236,8 +236,9 @@ prices seen through the day, the mean temperature at home, and the 24 hours' spo
 charges. The costs are worked out when asked for, with the asker's own cars (`model.py`), so a
 corrected car corrects the whole log. Each person has their own cars.
 
-- **Groups (0.14.0).** The primary and the secondary group (`km`, `ev*`, `fuel*`; `km2`, `ev2*`,
-  `fuel2*`) each have an electric car and a fuel car, running on petrol or diesel as chosen
+- **Groups (0.14.0).** The primary and the secondary group (`kmDay`, `ev*`, `hybrid*`, `fuel*`;
+  `kmDay2`, `ev2*`, `hybrid2*`, `fuel2*`; `km` and `km2`, a year's, until 0.18) each have an
+  electric car or a plug-in hybrid and a fuel car, running on petrol or diesel as chosen
   (`fuelType`), driven the same km a day: so the difference is the cars' own, and the page shows
   it as what the electric car saves (the fuel car's price less the electric car's; less than
   nothing when the electric car costs more), today, on average since the log began and as kr a
