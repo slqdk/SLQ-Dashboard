@@ -266,6 +266,59 @@ def test_a_plug_in_hybrid_charges_from_17_until_06_at_its_own_pace():
     assert slow["smart"] > fast["smart"]                  # the charger at home is slower than the car's own
 
 
+def test_a_car_is_tied_up_while_it_charges_over_the_km_of_one_tank():
+    from app.sections.cars import model
+    cars = dict(model.DEFAULT_PROFILE, kmDay=100.0, evKwh=18.0, evBattery=60.0, evLoss=10.0, evFast=28.0, chargerKw=10.0,
+                homeShare=90.0, fuelKmL=20.0, fuelTank=50.0, refuelMin=6.0)
+    got = model.tied_up(cars, 20.0, 1)                                     # 1,000 km: 180 kWh, 200 from the meter
+    assert (got["km"], got["days"], got["fuel"]) == (1000.0, 10.0, pytest.approx(0.1))
+    assert got["home"] == pytest.approx(200 * 0.9 / 10)                    # 18 hours at the charger at home
+    assert got["fastOnly"] == pytest.approx(180 / 42 * 28 / 60)            # 42 kWh a stop, from 10 to 80 %
+    assert got["away"] == pytest.approx(got["fastOnly"] * 0.1) and got["ev"] == pytest.approx(got["home"] + got["away"])
+    cold = model.tied_up(cars, 0.0, 1)
+    assert cold["km"] < got["km"] and cold["ev"] / cold["km"] > got["ev"] / got["km"]
+    assert model.tied_up(dict(cars, fuelOn=False), 20.0, 1) is None and model.tied_up(dict(cars, evOn=False), 20.0, 1) is None
+    days = [{"temp": 20.0}] * 365
+    year = model.tied_up_year(days, cars, 1)
+    assert year["ev"] == pytest.approx(got["ev"] * 36.5) and year["fuel"] == pytest.approx(3.65)
+    assert model.tied_up_year(days[:100], cars, 1) is None
+
+
+def test_a_plug_in_hybrid_is_tied_up_at_home_and_while_it_fills_the_rest():
+    from app.sections.cars import model
+    cars = dict(model.DEFAULT_PROFILE, kmDay2=100.0, fuel2KmL=20.0, fuel2Tank=50.0, refuelMin=6.0, **HYBRID)
+    got = model.tied_up(cars, 20.0, 2)                                     # 66.7 of each 100 km on power
+    assert got["home"] == pytest.approx(1000 * 2 / 3 / 100 * 18 / 0.9 / 3.7)
+    assert got["away"] == pytest.approx(1000 / 3 / 18 / 50 * 0.1) and got["fastOnly"] is None
+
+
+def test_the_minutes_at_a_fast_charger_come_only_from_a_curve_of_the_cars_own():
+    tool = _catalogue_tool()
+    def car(points, battery=60.0, default=False):
+        return {"usable_battery_size": battery, "dc_charger": {"is_default_charging_curve": default, "charging_curve": [
+            {"percentage": p, "power": kw} for p, kw in points]}}
+    assert tool.fast_minutes(car([(0, 126), (100, 126)])) == 20            # 42 kWh at 126 kW
+    assert tool.fast_minutes(car([(0, 126), (100, 126)], default=True)) is None
+    assert tool.fast_minutes(car([(0, 60), (50, 60), (100, 11)])) is None  # the battery's kWh as kW: a stand-in
+    assert tool.fast_minutes({"usable_battery_size": 60.0, "dc_charger": None}) is None
+
+
+def test_saved_cars_from_the_list_get_its_minutes_at_a_fast_charger(client):
+    import json as _json
+    from app.core import db
+    from app.sections.cars import store
+    listed = next(c for c in store.catalogue()["cars"] if c["fast"] and c["fast"] != 30)
+    me = client.get("/api/auth/status").json()["user"]["id"]
+    with db.connect() as con:
+        con.execute("INSERT INTO car_profiles (user_id, profile, updated_at) VALUES (?,?,?)",
+                    (me, _json.dumps({"evModel": listed["id"], "ev2Name": "Volkswagen ID.4 1st", "ev2Kwh": 19.0}), db.utcnow()))
+    cars = store.profile(me)
+    assert cars["evFast"] == listed["fast"] and cars["ev2Fast"] == 25      # by its id, and by the list's name
+    saved = client.put("/api/s/cars/profile", json={"ev2Fast": 33, "fuelTank": 45}).json()
+    assert (saved["profile"]["ev2Fast"], saved["profile"]["fuelTank"]) == (33, 45)
+    assert [t["n"] for t in saved["tiedUp"]] in ([], [1, 2])
+
+
 def test_a_plug_in_hybrid_has_its_own_fixed_costs_and_keeps_the_electric_cars():
     from app.sections.cars import model
     cars = dict(model.DEFAULT_PROFILE, ev2Fixed=18250.0, **dict(HYBRID, hybrid2Fixed=3650.0))
@@ -317,6 +370,9 @@ def test_a_page_from_before_0_18_is_asked_to_reload_and_the_cars_are_kept(patch)
     ({"kmDay": True}, "Den primære bils km om dagen skal være et tal."),
     ({"kmDay2": ""}, "Den sekundære bils km om dagen skal være et tal."),     # an empty field on the form
     ({"kmDay2": 0.5}, "Den sekundære bils km om dagen skal være mellem 1 og 1000."),
+    ({"evFast": 2}, "Den primære elbils lynladning skal være mellem 5 og 240."),
+    ({"fuel2Tank": 0}, "Den sekundære brændstofbils tank skal være mellem 10 og 150."),
+    ({"refuelMin": 0}, "Tiden til en tankning skal være mellem 1 og 60."),
     ({"evLoss": 45}, "Den primære elbils ladetab skal være mellem 0 og 40."),
     ({"ev2Hybrid": "ja"}, "Den sekundære bils plugin-hybrid skal være ja eller nej."),
     ({"hybridBattery": 1}, "Den primære plugin-hybrids batteri skal være mellem 2 og 60."),
@@ -755,7 +811,7 @@ def test_the_catalogue_keeps_cars_with_both_figures_and_drops_names_that_were_lo
                                                   "Q4 Sportback e-tron 35"]
     assert out["updatedAt"] == "2025-04-12T15:03:50Z" and out["source"].startswith("Open EV Data")
     assert out["cars"][1] == {"id": "00000000-0000-0000-0000-000000000001", "brand": "Mærke", "model": "Enyaq 85x",
-                              "year": 2023, "battery": 77.0, "kwh": 17.0}
+                              "year": 2023, "battery": 77.0, "kwh": 17.0, "fast": None}
 
 
 def test_the_catalogue_comes_with_its_licence():

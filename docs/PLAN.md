@@ -1,6 +1,6 @@
 # SLQ Dashboard: plan and status
 
-Last updated 2026-12-21. Read this before changing anything.
+Last updated 2026-12-22. Read this before changing anything.
 
 ## Decided by Søren (2026-11-06, 2026-12-06)
 
@@ -30,6 +30,7 @@ Last updated 2026-12-21. Read this before changing anything.
 | Bilregnskab, 2026-12-21, 06:18 | "justere længden en primær bil kører om dagen, og det samme ved sekundær bilen. Sekundær bilen skal standard stå til 50km. primær bil til 100 km". Asked whether it replaces km a year or comes beside it, he chose to replace it: the year is 365 such days, and saved km a year became km a day |
 | Bilregnskab, 2026-12-21, 06:57 | "Jeg vil have en dropdown ligesom med elbilerne... Det skal være den samme dropdown som elbilerne... så der ikke er et flueben til hybrid, men hybriderne er en del af den samme dropdown.. så skal programmet selv finde ud af at det er en plugin hybrid". From 0.18.1 the drop-down decides the kind, and the tick box is gone. Open EV Data has no plug-in hybrids, so the list's are to come from the EU's figures for the cars registered in Denmark, which could not be fetched that morning (see Open) |
 | Bilregnskab, 2026-12-21, 07:34 | "Det er en BMW 225xe Jeg bl.a ønsker at teste som hybrid": the list's plug-in hybrids begin with it, written in from BMW's own figures (0.18.2), before the EU's figures can be read |
+| Bilregnskab, 2026-12-22, 07:33 and 07:40 | How long charging takes against filling a fossil car, "benchmarken skal så være når fosilbilens tank er brugt op". Not the wait: "Det er den mængde tid, ens bil IKKE er tilgænglig fordi den bliver ladet op". So the hours at home count too, from 0.19.0 |
 | Target | Desktop PCs. Phones only have to work |
 | Platform | A new system of its own, in its own Proxmox container |
 | FamilyLog | The new system reads FamilyLog through an API. It can search, never post |
@@ -374,6 +375,21 @@ corrected car corrects the whole log. Each person has their own cars.
   fixed costs are spread on the year, what the driving cost counts the day's km, and each car charges
   for them every night. Saved km a year became km a day (15,000 is 41.1), and a page open from before
   is asked to reload; the cars are kept.
+- **When the car cannot be used (0.19.0).** "Når bilen ikke er til rådighed": the hours each of a
+  group's cars charges or is filled, over the km its fuel car goes on one tank in the day's weather
+  (`model.tied_up`), and over a year at the temperatures of the log's newest 365 days
+  (`tied_up_year`). At home it is the meter's kWh over the charger's kW. What is not charged at home
+  (`homeShare`) is taken to be at fast chargers from 10 to 80 %, at the car's minutes for that
+  (`evFast`, `ev2Fast`), and a line of its own says how long it would be if all of it were. A plug-in
+  hybrid charges its share at home and fills the rest, by the litre at the fuel car's pace. New
+  figures: the tank (`fuelTank`, `fuel2Tank`, 50 l) and a filling (`refuelMin`, 5 minutes, an
+  estimate). The minutes come from Open EV Data's charging curves, worked out by
+  `tools/ev_catalogue.py` into `fast`, only where the curve is the car's own: 424 of 827, from 10 to
+  79 minutes, 25 in the middle. The rest are its template (`is_default_charging_curve`) or peak at the
+  battery's kWh as kW, and are left out, as they give 7 minutes for a smart that cannot fast charge
+  and 61 for a 2019 Model 3; those cars get 30, and the picker says so. Saved cars from the list got
+  its minutes. Not in it: a cold battery's slower charging, queues, the way to a charger, the time a
+  full car stays plugged in, and a car that takes less at home than the charger gives.
 - **Temperature.** Open-Meteo, the hours of the last week and today at home, every three hours;
   the logged days of the last week get their final hours. Each hour is kept (`temp_hours`, since
   0.15.2) with the day's mean, and the cold is worked out from the mean from 06:00 to 18:00, when

@@ -358,6 +358,8 @@ export interface CarProfile {
   evBattery: number
   evHeatPump: boolean
   evLoss: number
+  /** Minutes from 10 to 80 % at a fast charger. */
+  evFast: number
   evFixed: number
   /** The plug-in hybrid's id on the list, when it was chosen from it. */
   hybridModel: string
@@ -374,6 +376,8 @@ export interface CarProfile {
   fuelName: string
   fuelType: FuelType
   fuelKmL: number
+  /** Litres. */
+  fuelTank: number
   fuelFixed: number
   kmDay2: number
   ev2On: boolean
@@ -384,6 +388,7 @@ export interface CarProfile {
   ev2Battery: number
   ev2HeatPump: boolean
   ev2Loss: number
+  ev2Fast: number
   ev2Fixed: number
   hybrid2Model: string
   hybrid2Name: string
@@ -399,10 +404,13 @@ export interface CarProfile {
   fuel2Name: string
   fuel2Type: FuelType
   fuel2KmL: number
+  fuel2Tank: number
   fuel2Fixed: number
   chargerKw: number
   homeShare: number
   publicPrice: number
+  /** Minutes to fill a tank. */
+  refuelMin: number
 }
 
 /** The lines: each group's electric car, charged in the cheapest hours and on coming home, and its fuel car. */
@@ -469,6 +477,22 @@ export interface CarSource {
   part?: string
 }
 
+/** The hours a group's cars cannot be used because they charge or are filled, over the km its fuel
+ *  car goes on one tank in today's weather. `away` is at fast chargers, or a plug-in hybrid's filling;
+ *  `fastOnly` is all of it at fast chargers. */
+export interface CarTiedUp {
+  n: 1 | 2
+  km: number
+  days: number
+  fuel: number
+  home: number
+  away: number
+  ev: number
+  fastOnly: number | null
+  /** A year of the group's km a day, when the log has nearly a year of temperatures. */
+  year: { ev: number; fuel: number } | null
+}
+
 export interface CarLog {
   profile: CarProfile
   defaults: CarProfile
@@ -481,6 +505,7 @@ export interface CarLog {
   totals: Record<Car, number | null>
   /** Each car's fixed costs on its group's km, in kr per 100 km: already in the days' figures. */
   fixedPer100: Record<Car, number>
+  tiedUp: CarTiedUp[]
   since: string | null
   /** The first day logged as it happened; the days before it were fetched afterwards. */
   loggedSince: string | null
@@ -492,7 +517,8 @@ export interface CarLog {
 export interface EvCatalogue {
   source: string
   updatedAt: string | null
-  cars: { id: string; brand: string; model: string; year: number | null; battery: number; kwh: number }[]
+  /** `fast` is minutes from 10 to 80 % at a fast charger, null when the car has no charging curve of its own. */
+  cars: { id: string; brand: string; model: string; year: number | null; battery: number; kwh: number; fast: number | null }[]
   /** Each with its model years ("2019-2021"), its own charger in kW, where its figures are from in words and links. */
   hybrids: {
     id: string; brand: string; model: string; year: number | null; battery: number; kwh: number; fuel: FuelType; kmL: number

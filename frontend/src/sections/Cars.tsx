@@ -13,6 +13,7 @@ const OPEN_EV_DATA = 'https://github.com/KilowattApp/open-ev-data'
 const WINTER_STUDY = 'https://www.inputmag.dk/saa-mange-kilometer-koster-vinterkulden-din-elbil/'
 const OIL_BULLETIN = 'https://energy.ec.europa.eu/data-and-analysis/weekly-oil-bulletin_en'
 const ADAC_LOSS = 'https://www.adac.de/rund-ums-fahrzeug/elektromobilitaet/laden/ladeverluste-elektroauto-studie/'
+const UNKNOWN_FAST = 30         // minutes from 10 to 80 %, for a car whose own charging curve is not known
 const SHOWN_DAYS = 31           // the day tables' newest days, until all are asked for
 const FUEL_WORD: Record<FuelType, string> = { petrol: 'Benzin', diesel: 'Diesel' }
 const FUEL_CAR: Record<FuelType, string> = { petrol: 'Benzinbil', diesel: 'Dieselbil' }
@@ -314,6 +315,65 @@ function CostChart({ days, period, lines, top, title, label }: {
   )
 }
 
+/** Hours as people say them: "5 min.", "1 t 19 min.", and whole hours from a hundred. */
+export function duration(hours: number): string {
+  if (hours >= 100) return `${whole(hours)} t`
+  const minutes = Math.round(hours * 60)
+  if (minutes < 1) return hours > 0 ? 'under 1 min.' : '0 min.'
+  if (minutes < 60) return `${minutes} min.`
+  return `${Math.floor(minutes / 60)} t${minutes % 60 ? ` ${minutes % 60} min.` : ''}`
+}
+
+const sentence = (text: string) => (text.endsWith('.') ? text : `${text}.`)
+
+/** How long each of a group's cars is tied up charging or being filled, over one tank of its fuel
+ *  car. One scale for both groups, as the charts have. */
+function TiedUp({ log, groups }: { log: CarLog; groups: Group[] }) {
+  const shown = groups.flatMap((g) => { const t = log.tiedUp.find((x) => x.n === g.n); return t ? [{ g, t }] : [] })
+  if (!shown.length) return null
+  const longest = Math.max(...shown.flatMap(({ t }) => [t.ev, t.fastOnly ?? 0, t.fuel]))
+  const p = log.profile
+  return (
+    <section className="cars-panel cars-tied">
+      <h2>Når bilen ikke er til rådighed</h2>
+      <div className="cars-groups">
+        {shown.map(({ g, t }) => {
+          const away = g.hybrid ? 'tankning' : 'lynlader'
+          const kw = g.hybrid ? Math.min(p.chargerKw, g.n === 1 ? p.hybridKw : p.hybrid2Kw) : p.chargerKw
+          const parts = [t.home > 0 && `${duration(t.home)} hjemme ved ${kmText(kw)} kW`, t.away > 0 && `${duration(t.away)} ${away}`].filter(Boolean).join(' + ')
+          const rows: { key: string; colour: Colour; name: string; how: string; hours: number }[] = [
+            { key: 'fuel', colour: 'fuel', name: g.fuelName, how: 'en tankning', hours: t.fuel },
+            { key: 'ev', colour: 'ev', name: g.evName, how: parts, hours: t.ev },
+          ]
+          if (t.fastOnly != null) rows.push({ key: 'fast', colour: 'ev', name: g.evName, how: 'hvis alt blev lynladet', hours: t.fastOnly })
+          return (
+            <section key={g.n} className="cars-group" aria-label={g.title}>
+              <h3>{g.title}, én tank rækker {whole(t.km)} km</h3>
+              <ul className="cars-bars">
+                {rows.map((r) => (
+                  <li key={r.key} className={`car-${r.colour}`}>
+                    <span><b>{r.name}</b>, {r.how}</span>
+                    <span className="cars-bar-time">{duration(r.hours)}</span>
+                    <span className="cars-bar" style={{ width: `${r.hours / longest * 100}%` }} aria-hidden="true" />
+                  </li>
+                ))}
+              </ul>
+              <p className="meta">
+                På {dayCount(Math.max(1, Math.round(t.days)))} er {evWord(g).toLowerCase()} optaget {duration(t.ev)} og brændstofbilen {sentence(duration(t.fuel))}
+                {t.year && ` Om året er det ${duration(t.year.ev)} mod ${sentence(duration(t.year.fuel))}`}
+                {t.home > 0 && ` Timerne hjemme ligger mellem kl. 17 og ${g.hybrid ? 6 : 7}.`}
+              </p>
+            </section>
+          )
+        })}
+      </div>
+      <p className="note">
+        Tiden, hvor bilen lader eller bliver tanket, over de km brændstofbilen kører på én tank i dagens vejr. Kø, vejen til laderen og tiden, hvor bilen står fuldt opladet i stikket, er ikke med.
+      </p>
+    </section>
+  )
+}
+
 /** What the car's fixed costs add to 100 km, and where that comes from: 365 days at the group's km a day. */
 function FixedLine({ year, kmDay, per100 }: { year: number; kmDay: number; per100: number }) {
   return (
@@ -598,6 +658,7 @@ type Field = { key: keyof CarProfile; label: string; step?: string; text?: boole
 const TEXT: (keyof CarProfile)[] = ['evName', 'evModel', 'fuelName', 'fuelType', 'ev2Name', 'ev2Model', 'fuel2Name', 'fuel2Type',
   'hybridName', 'hybridModel', 'hybridFuel', 'hybrid2Name', 'hybrid2Model', 'hybrid2Fuel']
 const HOME: Field[] = [{ key: 'chargerKw', label: 'Ladeboks hjemme, kW', step: '0.1' }]
+const REFUEL: Field[] = [{ key: 'refuelMin', label: 'En tankning, minutter', step: '1' }]
 const AWAY: Field[] = [
   { key: 'homeShare', label: 'Elbilerne ladet hjemme, %', step: '5' },
   { key: 'publicPrice', label: 'Pris ude, kr/kWh med moms', step: '0.05' },
@@ -609,6 +670,7 @@ const electric = (n: 'ev' | 'ev2'): Field[] => [
   { key: `${n}Kwh`, label: 'Forbrug, kWh pr. 100 km i mildt vejr', step: '0.1' },
   { key: `${n}Battery`, label: 'Batteri, kWh man kan bruge', step: '1' },
   { key: `${n}Loss`, label: LOSS, step: '1' },
+  { key: `${n}Fast`, label: 'Lynladning fra 10 til 80 %, minutter', step: '1' },
   { key: `${n}Fixed`, label: 'Faste udgifter, kr om året', step: '100' },
 ]
 const hybridPower = (n: 'hybrid' | 'hybrid2'): Field[] => [
@@ -624,6 +686,7 @@ const hybridFuel = (n: 'hybrid' | 'hybrid2'): Field[] => [
 ]
 const fuelFigures = (n: 'fuel' | 'fuel2'): Field[] => [
   { key: `${n}KmL`, label: 'Kører, km/l i mildt vejr', step: '0.1' },
+  { key: `${n}Tank`, label: 'Tank, liter', step: '1' },
   { key: `${n}Fixed`, label: 'Faste udgifter, kr om året', step: '100' },
 ]
 
@@ -710,7 +773,8 @@ function EvPicker({ prefix, form, catalogue, onPick, onOwn }: {
             ? `${chosen.note} Ret tallene, hvis du kender bilens egne.`
             : hybrid
               ? 'Fra producentens WLTP-tal, regnet om. Ret tallene, hvis du kender bilens egne.'
-              : 'Fra Open EV Data: forbruget er et gennemsnit fra virkelig kørsel. Ret tallene, hvis du kender bilens egne.'}
+              : `Fra Open EV Data: forbruget er et gennemsnit fra virkelig kørsel.${'fast' in chosen && chosen.fast == null
+                ? ` Bilens egen ladekurve kendes ikke, så lynladningen er sat til ${UNKNOWN_FAST} minutter.` : ''} Ret tallene, hvis du kender bilens egne.`}
       </p>
     </div>
   )
@@ -857,7 +921,7 @@ function CarDialog({ log, catalogue, onSaved, onClose }: {
     const into = hybrid ? (prefix === 'ev' ? 'hybrid' : 'hybrid2') : prefix
     const extra = 'fuel' in car
       ? { [`${into}Fuel`]: car.fuel, [`${into}KmL`]: String(car.kmL), ...(car.kw ? { [`${into}Kw`]: String(car.kw) } : {}) }
-      : {}
+      : { [`${into}Fast`]: String(car.fast ?? UNKNOWN_FAST) }
     setForm({ ...form, [`${prefix}Hybrid`]: hybrid, [`${into}Model`]: car.id, [`${into}Name`]: shorten(`${car.brand} ${car.model}`, 40),
       [`${into}Kwh`]: String(car.kwh), [`${into}Battery`]: String(car.battery), ...extra })
   }
@@ -904,9 +968,9 @@ function CarDialog({ log, catalogue, onSaved, onClose }: {
           ))}
         </div>
         <fieldset>
-          <legend>Opladning</legend>
+          <legend>Opladning og tankning</legend>
           <div className="cars-charging">
-            <Fields fields={anyEv ? [...HOME, ...AWAY] : HOME} form={form} set={set} />
+            <Fields fields={[...HOME, ...(anyEv ? AWAY : []), ...REFUEL]} form={form} set={set} />
           </div>
           {anyHybrid && (
             <p className="meta">
@@ -970,6 +1034,15 @@ function HowItIsCounted({ log, catalogue }: { log: CarLog; catalogue: EvCatalogu
           og bilen bruger lige så meget mere strøm pr. km, som den mister af rækkevidden. Det er et gennemsnit: ved 0 °C havde
           en Tesla Model S med varmepumpe 90 % tilbage og den oprindelige Toyota bZ4X 70 %. Benzin og diesel varmer med
           motorens spildvarme og bruger 6 % mere ved −5 °C; det er et skøn.
+        </li>
+        <li>
+          Når bilen ikke er til rådighed: hjemme er det strømmen fra måleren, ladetabet med, delt med ladeboksens kW; kan bilen
+          ikke tage så meget, så skriv bilens egen effekt ved ladeboksen. Resten, som ikke lades hjemme, regnes lynladet fra 10 til
+          80 % ad gangen. Minutterne til det er regnet ud fra bilens ladekurve i Open EV Data, ved en lader, der kan give alt, hvad
+          bilen kan tage. Omkring halvdelen af bilerne har ingen kurve af deres egen dér og får {UNKNOWN_FAST} minutter, til de rettes. Et koldt
+          batteri lader langsommere, og det er ikke med; kulden tæller kun som det større forbrug. En tankning på 5 minutter er et skøn.
+          {hybrids && ' En plugin-hybrid lader hjemme og tanker resten, i samme tid pr. liter som brændstofbilen.'}
+          {' '}Om året er regnet med temperaturerne for loggens seneste 365 dage.
         </li>
         <li>
           Faste udgifter fordeles på gruppens km om året, 365 dage med dens km om dagen, og ligger i prisen pr. 100 km hver dag:
@@ -1121,6 +1194,7 @@ export function Cars({ onAuthLost }: { onAuthLost: () => void }) {
             </div>
             {log.days.length < 2 && <p className="note">Graferne vokser med en dag ad gangen.</p>}
           </section>
+          <TiedUp log={log} groups={groups} />
           <Totals log={log} groups={groups} arrival={arrival} />
           <DayTable days={log.days} groups={groups} arrival={arrival} />
         </>

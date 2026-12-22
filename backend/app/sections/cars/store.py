@@ -328,7 +328,27 @@ def profile(user_id: int) -> dict:
     for year, day in (("km", "kmDay"), ("km2", "kmDay2")):
         if isinstance(held.get(year), (int, float)) and not isinstance(held[year], bool):
             held.setdefault(day, max(1.0, round(held[year] / 365, 1)))
+    # Until 0.19 a car had no time at a fast charger: one from the list has the list's.
+    for car in ("ev", "ev2"):
+        if held and f"{car}Fast" not in held:
+            fast = listed_fast(held.get(f"{car}Model"), held.get(f"{car}Name"))
+            if fast:
+                held[f"{car}Fast"] = float(fast)
     return {**model.DEFAULT_PROFILE, **{k: v for k, v in held.items() if k in model.DEFAULT_PROFILE}}
+
+
+def listed_fast(model_id: str | None, name: str | None) -> int | None:
+    """The list's minutes from 10 to 80 % for a car chosen from it: by its id, or by the name the
+    list gave it, which stays when a figure of the person's own lets go of the id."""
+    cars = catalogue()["cars"]
+    for car in cars:
+        if model_id and car["id"] == model_id:
+            return car["fast"]
+    for car in cars:
+        full = f"{car['brand']} {car['model']}"
+        if name and name == (full if len(full) <= 40 else f"{full[:39]}…"):
+            return car["fast"]
+    return None
 
 
 def save_profile(user_id: int, patch: dict) -> dict:
@@ -365,13 +385,18 @@ def _compact(day: dict) -> dict:
 
 def log(user_id: int) -> dict:
     cars = profile(user_id)
-    worked = [model.day_costs(d, cars, markup()) for d in days()]
+    raw = days()
+    worked = [model.day_costs(d, cars, markup()) for d in raw]
+    temp = model.driving_temp(raw[-1]) if raw else None
+    tied = [{"n": n, **one, "year": model.tied_up_year(raw, cars, n)}
+            for n in (1, 2) if (one := model.tied_up(cars, temp, n))]
     from . import backfill, sources         # their status, and the tariff's name
     logged = [d["day"] for d in worked if not d["backfilled"]]
     return {"profile": cars, "customised": customised(user_id), "defaults": model.DEFAULT_PROFILE,
             "markup": markup(), "tariff": sources.tariff_name(), "area": settings.load().get("priceArea") or "DK1",
             "days": [_compact(d) for d in worked], "months": model.months(worked, cars), "totals": model.totals(worked, cars),
             "fixedPer100": {car: model.fixed_per_100(cars, car) for car in model.CARS},
+            "tiedUp": tied,
             "since": worked[0]["day"] if worked else None, "loggedSince": logged[0] if logged else None,
             "sources": sources.status() + backfill.status()}
 

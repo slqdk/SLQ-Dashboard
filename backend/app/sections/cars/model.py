@@ -57,6 +57,8 @@ ARRIVAL_ORDER = EVENING + NIGHT       # charged at once on coming home at five
 HYBRID_NIGHT = list(range(0, 6))      # a plug-in hybrid is charged by 06:00 (Søren)
 HYBRID_HOURS = HYBRID_NIGHT + EVENING
 HYBRID_ARRIVAL = EVENING + HYBRID_NIGHT
+FAST_SHARE = 0.7                      # a stop at a fast charger is from 10 to 80 % of the battery
+YEAR_NEEDED = 330                     # days with a temperature before a year is worked out from them
 SMALLEST_CHARGE = 0.1                 # kWh: a price even on a day with no driving
 FUELS = ("petrol", "diesel")
 
@@ -72,6 +74,7 @@ DEFAULT_PROFILE: dict = {
     "evBattery": 60.0,      # usable kWh, for the range
     "evHeatPump": True,
     "evLoss": 10.0,         # % of the power from the meter that does not reach the battery
+    "evFast": 30.0,         # minutes from 10 to 80 % at a fast charger
     "evFixed": 0.0,         # kr a year: owner tax, insurance, service and tyres
     "hybridModel": "",      # its id on the list (tools/phev_catalogue.py), when chosen from it
     "hybridName": "Plugin-hybrid",
@@ -87,6 +90,7 @@ DEFAULT_PROFILE: dict = {
     "fuelName": "Benzinbil",
     "fuelType": "petrol",   # or "diesel"
     "fuelKmL": 18.0,        # km/l in mild weather, as Danes give it
+    "fuelTank": 50.0,       # litres: how far one tank goes is what the time tied up is counted over
     "fuelFixed": 0.0,
     # The secondary car, the same again.
     "kmDay2": 50.0,
@@ -98,6 +102,7 @@ DEFAULT_PROFILE: dict = {
     "ev2Battery": 50.0,
     "ev2HeatPump": False,
     "ev2Loss": 10.0,
+    "ev2Fast": 30.0,
     "ev2Fixed": 0.0,
     "hybrid2Model": "",
     "hybrid2Name": "Plugin-hybrid",
@@ -113,11 +118,13 @@ DEFAULT_PROFILE: dict = {
     "fuel2Name": "Dieselbil",
     "fuel2Type": "diesel",
     "fuel2KmL": 22.0,
+    "fuel2Tank": 50.0,
     "fuel2Fixed": 0.0,
     # Charging at home, for every car with a plug; at public chargers, the electric cars only.
     "chargerKw": 11.0,      # the charger at home
     "homeShare": 90.0,      # % an electric car charges at home; the rest at public chargers
     "publicPrice": 3.5,     # kr/kWh at public chargers, VAT included
+    "refuelMin": 5.0,       # minutes to fill a tank
 }
 
 # key: (smallest, largest, kind); kind is "int", "float", "bool", "text" (a name, by length),
@@ -127,9 +134,11 @@ LIMITS: dict[str, tuple[float, float, str]] = {
     "chargerKw": (1, 22, "float"),
     "homeShare": (0, 100, "float"),
     "publicPrice": (0, 15, "float"),
+    "refuelMin": (1, 60, "float"),
 }
 # What the person calls each setting, for the messages: the keys are identifiers.
-NAMES = {"chargerKw": "Ladeboksen", "homeShare": "Andelen ladet hjemme", "publicPrice": "Prisen ude"}
+NAMES = {"chargerKw": "Ladeboksen", "homeShare": "Andelen ladet hjemme", "publicPrice": "Prisen ude",
+         "refuelMin": "Tiden til en tankning"}
 for _suffix, _group in (("", "primære"), ("2", "sekundære")):
     LIMITS[f"kmDay{_suffix}"] = (1, 1000, "float")           # 365 of them: the fixed costs are spread on them
     NAMES[f"kmDay{_suffix}"] = f"Den {_group} bils km om dagen"
@@ -141,6 +150,7 @@ for _suffix, _group in (("", "primære"), ("2", "sekundære")):
     for _part, _limit, _what in (("Name", (1, 40, "text"), "navn"), ("Model", (0, 36, "id"), "model"),
                                  ("Kwh", (8, 40, "float"), "forbrug"), ("Battery", (10, 200, "float"), "batteri"),
                                  ("HeatPump", (0, 1, "bool"), "varmepumpe"), ("Loss", (0, 40, "float"), "ladetab"),
+                                 ("Fast", (5, 240, "float"), "lynladning"),
                                  ("Fixed", (0, 200_000, "float"), "faste udgifter")):
         LIMITS[f"ev{_suffix}{_part}"] = _limit
         NAMES[f"ev{_suffix}{_part}"] = f"Den {_group} elbils {_what}"
@@ -153,7 +163,8 @@ for _suffix, _group in (("", "primære"), ("2", "sekundære")):
         LIMITS[f"hybrid{_suffix}{_part}"] = _limit
         NAMES[f"hybrid{_suffix}{_part}"] = f"Den {_group} plugin-hybrids {_what}"
     for _part, _limit, _what in (("Name", (1, 40, "text"), "navn"), ("Type", (0, 0, "fuel"), "brændstof"),
-                                 ("KmL", (4, 50, "float"), "km/l"), ("Fixed", (0, 200_000, "float"), "faste udgifter")):
+                                 ("KmL", (4, 50, "float"), "km/l"), ("Tank", (10, 150, "float"), "tank"),
+                                 ("Fixed", (0, 200_000, "float"), "faste udgifter")):
         LIMITS[f"fuel{_suffix}{_part}"] = _limit
         NAMES[f"fuel{_suffix}{_part}"] = f"Den {_group} brændstofbils {_what}"
 del _suffix, _group, _part, _limit, _what, _car
@@ -375,6 +386,52 @@ def fixed_per_100(profile: dict, car: str) -> float:
     """The car's fixed costs spread on its group's km a year, in kr per 100 km: 10,000 kr a
     year over 100 km a day, 36,500 km, is 27 kr. More km make each one cheaper."""
     return profile[fixed_key(profile, car)] / year_km(profile, car) * 100
+
+
+def tied_up(profile: dict, temp: float | None, group: int) -> dict | None:
+    """The hours each of a group's cars cannot be used because it is charging or being filled,
+    over the km its fuel car goes on one tank at `temp` (Søren, 22 December 2026: not the wait,
+    "den mængde tid, ens bil IKKE er tilgænglig fordi den bliver ladet op"). None unless both
+    cars are on the page.
+
+    At home the power from the meter runs at the charger's pace, so the loss takes time too. What
+    is not charged at home is charged at fast chargers from 10 to 80 %, time after time, at the
+    car's own pace there. `fastOnly` is all of it at fast chargers. A plug-in hybrid charges
+    its share at home and fills the rest, by the litre at the fuel car's pace. Queues, the way to
+    a charger and the time a full car stays plugged in are not in it."""
+    slot = "fuel" if group == 1 else "fuel2"
+    if not (profile[f"{ELECTRIC[group]}On"] and profile[f"{slot}On"]):
+        return None
+    fuel_cold = cold(temp, FUEL_COLD)
+    tank, fill = profile[f"{slot}Tank"], profile["refuelMin"] / 60
+    km = tank * profile[f"{slot}KmL"] / fuel_cold
+    car = electric_car(profile, group)
+    meter = km / 100 * meter_kwh(profile, temp, car)
+    out = {"km": km, "days": km / profile[DAY_KM[group]], "fuel": fill}
+    if profile[f"{ELECTRIC[group]}Hybrid"]:
+        share = on_power(range_km(profile, temp, car), profile[DAY_KM[group]])
+        litres = km * (1 - share) / profile[f"{car}KmL"] * fuel_cold
+        home, away, fast_only = meter * share / min(profile["chargerKw"], profile[f"{car}Kw"]), litres / tank * fill, None
+    else:
+        share = profile["homeShare"] / 100
+        battery_kwh = km / 100 * profile[f"{car}Kwh"] * ev_cold(profile, temp, car)
+        fast_only = battery_kwh / (FAST_SHARE * profile[f"{car}Battery"]) * profile[f"{car}Fast"] / 60
+        home, away = meter * share / profile["chargerKw"], fast_only * (1 - share)
+    return {**out, "home": home, "away": away, "ev": home + away, "fastOnly": fast_only}
+
+
+def tied_up_year(days: list[dict], profile: dict, group: int) -> dict | None:
+    """The same hours over a year of the group's km a day, at the temperatures of the log's newest
+    365 days; None until it has nearly a year of them."""
+    temps = [t for t in (driving_temp(d) for d in days[-365:]) if t is not None]
+    if len(temps) < YEAR_NEEDED or tied_up(profile, None, group) is None:
+        return None
+    ev = fuel = 0.0
+    for temp in temps:
+        one = tied_up(profile, temp, group)
+        ev += one["ev"] / one["days"]
+        fuel += one["fuel"] / one["days"]
+    return {"ev": ev / len(temps) * 365, "fuel": fuel / len(temps) * 365}
 
 
 def driving_temp(day: dict) -> float | None:

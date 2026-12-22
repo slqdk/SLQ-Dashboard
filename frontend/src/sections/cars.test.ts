@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { CarDay, CarMonth, CarProfile, CarSource } from '../core/types'
 import {
-  compared, costSoFar, evWord, fetchedAfterwards, fuelsOf, groupsOf, kmText, linesFor, monthDays, monthSpan, monthsOf, periodDays,
+  compared, costSoFar, duration, evWord, fetchedAfterwards, fuelsOf, groupsOf, kmText, linesFor, monthDays, monthSpan, monthsOf, periodDays,
   runs, savedInMonth, savedSoFar, saving, savingWords, stillMissing,
 } from './Cars'
 
@@ -19,12 +19,12 @@ const hybrid = (n: '' | '2') => ({
 
 const profile = {
   kmDay: 100, evOn: true, evHybrid: false, evName: 'Volkswagen ID.4 1st', evModel: '', evKwh: 18.8, evBattery: 77, evHeatPump: true,
-  evLoss: 10, evFixed: 0, ...hybrid(''),
-  fuelOn: true, fuelName: 'Volvo CX60 2.0', fuelType: 'diesel', fuelKmL: 18, fuelFixed: 5600,
+  evLoss: 10, evFast: 25, evFixed: 0, ...hybrid(''),
+  fuelOn: true, fuelName: 'Volvo CX60 2.0', fuelType: 'diesel', fuelKmL: 18, fuelTank: 50, fuelFixed: 5600,
   kmDay2: 20, ev2On: true, ev2Hybrid: false, ev2Name: 'CUPRA Born 170 kW - 77 kWh', ev2Model: '', ev2Kwh: 16.7, ev2Battery: 77,
-  ev2HeatPump: false, ev2Loss: 10, ev2Fixed: 0, ...hybrid('2'),
-  fuel2On: true, fuel2Name: 'Toyota Yaris 1.3', fuel2Type: 'petrol', fuel2KmL: 18, fuel2Fixed: 2000,
-  chargerKw: 11, homeShare: 90, publicPrice: 3.5,
+  ev2HeatPump: false, ev2Loss: 10, ev2Fast: 21, ev2Fixed: 0, ...hybrid('2'),
+  fuel2On: true, fuel2Name: 'Toyota Yaris 1.3', fuel2Type: 'petrol', fuel2KmL: 18, fuel2Tank: 42, fuel2Fixed: 2000,
+  chargerKw: 11, homeShare: 90, publicPrice: 3.5, refuelMin: 5,
 } as CarProfile
 
 describe('the chart of the log', () => {
@@ -103,6 +103,14 @@ describe('a plug-in hybrid in the electric car\'s place', () => {
     expect(fuelsOf(secondary)).toEqual(['petrol'])
     expect(fuelsOf(groupsOf(profile)[0])).toEqual(['diesel'])
     expect(fuelsOf(groupsOf({ ...profile, evHybrid: true, fuelOn: false })[0])).toEqual(['petrol'])
+  })
+})
+
+describe('the time a car is tied up', () => {
+  it('is said in minutes, hours and minutes, or whole hours', () => {
+    expect([5 / 60, 1, 79 / 60, 17.25, 0.001, 0, 687.4].map(duration))
+      .toEqual(['5 min.', '1 t', '1 t 19 min.', '17 t 15 min.', 'under 1 min.', '0 min.', '687 t'])
+    expect(duration(59.8 / 60)).toBe('1 t')
   })
 })
 

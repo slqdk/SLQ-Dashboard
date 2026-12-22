@@ -455,7 +455,16 @@ check((await today('Primær bil').locator('.cars-tile').nth(1).textContent()).in
   && (await page.locator('.cars-panel:has(h2:text-is("Hvad kørslen har kostet")) .cars-group h3').first().textContent()).startsWith('Primær bil, 20 km om dagen'),
   'and both of its cars drive those km')
 // A plug-in hybrid in the secondary electric car's place.
+// How long each car is tied up charging or being filled, over one tank.
+const tied = (title) => page.locator(`.cars-tied .cars-group:has(h3:text-matches("^${title}"))`)
+const tiedText = await tied('Primær bil').textContent()
+check(await tied('Primær bil').locator('.cars-bars li').count() === 3 && /én tank rækker \d+ km/.test(tiedText) && /en tankning5 min\./.test(tiedText)
+  && /\d+ t( \d+ min\.)? hjemme ved 11 kW \+ \d+ min\. lynlader/.test(tiedText) && /Om året er det \d+ t mod/.test(tiedText),
+  `the page says how long each car is tied up over one tank: ${tiedText}`)
 await openCars()
+check(await part('Primær bil', 'Elbil').locator('label:has-text("Lynladning fra 10 til 80 %") input').count() === 1
+  && await part('Primær bil', 'Brændstofbil').locator('label:has-text("Tank, liter") input').inputValue() === '50',
+  'the time at a fast charger and the tank are figures to correct')
 check(await part('Primær bil', 'Elbil').locator('label:has-text("Ladetab")').count() === 1, 'each electric car has its own charging loss')
 check(await page.locator('dialog.cars-dialog label:has-text("i stedet for elbil")').count() === 0, 'no tick box for a plug-in hybrid')
 await part('Sekundær bil', 'Elbil').locator('label:has-text("Mærke fra listen") select').selectOption('BMW')
@@ -478,6 +487,8 @@ const hybridTile = await today('Sekundær bil').locator('.cars-tile').nth(0).tex
 check(await tileName('Sekundær bil', 0) === 'BMW 225xe Active Tourer' && /\d+ af dagens 100 km på el, ladet hjemme i de billigste timer kl\. 17.{1,3}6,/.test(hybridTile)
   && /Benzin \d+ kr: resten/.test(hybridTile),
   `the plug-in hybrid drives part of the day on power and the rest on petrol: ${hybridTile}`)
+check(await tied('Sekundær bil').locator('.cars-bars li').count() === 2 && /hjemme ved 3,7 kW \+ \d+ min\. tankning/.test(await tied('Sekundær bil').textContent()),
+  'a plug-in hybrid is tied up at home at its own pace and while it fills the rest')
 const secondDays = page.locator('.cars-days').nth(1)
 check(await page.locator('.cars-table th:text-is("Hybriden sparer")').count() === 2 && await secondDays.locator('th:text-is("På el")').count() === 1
   && await secondDays.locator('th:text-is("Benzin kr/l")').count() === 1 && await secondDays.locator('th:text-is("Diesel kr/l")').count() === 1

@@ -765,6 +765,11 @@ details ol { list-style: decimal; padding-left: 18px; margin: 6px 0; }
 .cars-dialog .dialog-actions { position: sticky; bottom: -20px; z-index: 1; margin: 0 -20px -20px; padding: 12px 20px 20px; background: var(--dialog); border-top: 1px solid var(--rule); }
 .cars-km label:not(.check) { max-width: 260px; }
 .cars-charging { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px 16px; }
+.cars-bars { display: grid; gap: 12px; margin: 0 0 10px; padding: 0; list-style: none; }
+.cars-bars li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: baseline; }
+.cars-bar-time { font-weight: 600; font-variant-numeric: tabular-nums; }
+.cars-bar { grid-column: 1 / -1; justify-self: start; min-width: 3px; height: 14px; background: var(--car); border-radius: 0 var(--radius-small) var(--radius-small) 0; }
+.cars-tied .meta { display: block; margin: 0; font-size: 14px; }
 .cars-mini + .cars-mini { margin-top: 10px; }
 .cars-mini-head { color: var(--mute); font-size: 14px; }
 .cars-mini-diff { margin-top: 2px; font-size: 14px; }

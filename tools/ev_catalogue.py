@@ -3,7 +3,8 @@
 Open EV Data (https://github.com/KilowattApp/open-ev-data) is MIT-licensed with an
 attribution requirement. Its `data/ev-data.json` has each car's usable battery and its
 average consumption from real driving. This keeps the cars (not motorbikes or microcars)
-with both, as a small file the dashboard serves for the page's drop-down:
+with both, as a small file the dashboard serves for the page's drop-down, and the minutes
+from 10 to 80 % at a fast charger where the car has a charging curve of its own:
 
     python tools/ev_catalogue.py path/to/open-ev-data/data/ev-data.json
 
@@ -22,6 +23,35 @@ KWH = (8.0, 40.0)           # kWh/100 km: anything else is a mistake in the data
 BATTERY = (10.0, 200.0)     # usable kWh
 BODY = ("hatchback", "sedan", "suv", "estate", "coupe", "van")
 BATTERY_NAME = re.compile(r"^\d+(?:[.,]|\s*kwh?-?)(?:\s|$)", re.I)    # "44. 9kwh", "150kw-", "54kwh"
+
+
+FAST = (10, 80)             # % of the battery: how fast charging is measured
+
+
+def fast_minutes(car: dict) -> int | None:
+    """Minutes from 10 to 80 % at a fast charger that gives all the car can take, from its
+    charging curve. None when the curve is not the car's own: about half are Open EV Data's
+    template (`is_default_charging_curve`), or a stand-in whose peak is the battery's kWh as kW
+    (a 2019 Model 3 at 73.5 kW), and either can be far off: 7 minutes for a smart that cannot
+    fast charge at all."""
+    dc = car.get("dc_charger") or {}
+    battery = car["usable_battery_size"]
+    curve = sorted(dc.get("charging_curve") or [], key=lambda point: point["percentage"])
+    if len(curve) < 2 or dc.get("is_default_charging_curve") or any(point["power"] <= 0 for point in curve):
+        return None
+    if abs(max(point["power"] for point in curve) - battery) <= 0.02 * battery:
+        return None
+
+    def power(at: float) -> float:
+        if at <= curve[0]["percentage"]:
+            return curve[0]["power"]
+        for a, b in zip(curve, curve[1:]):
+            if at <= b["percentage"]:
+                width = b["percentage"] - a["percentage"]
+                return b["power"] if not width else a["power"] + (b["power"] - a["power"]) * (at - a["percentage"]) / width
+        return curve[-1]["power"]
+
+    return round(sum(battery / 100 / power(at + 0.5) * 60 for at in range(*FAST)))
 
 
 def squashed(name: str) -> str:
@@ -66,7 +96,8 @@ def convert(data: dict) -> dict:
         if not model:                       # a body style where the model should be: not to be told apart
             continue
         cars.append({"id": car["id"], "brand": " ".join(str(car.get("brand") or "").split()), "model": " ".join(model.split()),
-                     "year": car.get("release_year"), "battery": float(battery), "kwh": float(kwh)})
+                     "year": car.get("release_year"), "battery": float(battery), "kwh": float(kwh),
+                     "fast": fast_minutes(car)})
     by_brand: dict[str, list[dict]] = {}
     for car in cars:
         by_brand.setdefault(car["brand"], []).append(car)
